@@ -91,13 +91,13 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: NeonZen-Windows-Setup
-          path: neon_zen/Output/NeonZen_2.0_Setup.exe
+          path: neon_zen/Output/NeonZen_Setup.exe
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v3.0.${{ github.run_number }}
           name: Екосистема Євгена Гертера v3.0.${{ github.run_number }}
-          files: neon_zen/Output/NeonZen_2.0_Setup.exe
+          files: neon_zen/Output/NeonZen_Setup.exe
 
   release-prebuilt-debs:
     runs-on: ubuntu-latest

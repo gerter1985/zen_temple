@@ -1,11 +1,11 @@
 [Setup]
 AppName=Neon Zen 2.0
-AppVersion=2.0.0
+AppVersion=2.1.1
 AppPublisher=Євген Гертер
 DefaultDirName={autopf}\NeonZen
 DefaultGroupName=Neon Zen 2.0
 OutputDir=Output
-OutputBaseFilename=NeonZen_2.0_Setup
+OutputBaseFilename=NeonZen_Setup
 Compression=lzma2/fast
 SolidCompression=no
 DiskSpanning=no
