@@ -110,8 +110,7 @@ jobs:
           files: |
             ZenTemple_Linux_amd64.deb
             OM_Linux_amd64.deb
-            NeonZen_Linux_amd64.deb
-
+            
   build-linux:
     runs-on: ubuntu-latest
     steps:
