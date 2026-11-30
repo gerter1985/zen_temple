@@ -1,0 +1,27 @@
+name: Build Self-Contained Windows Setup 2.0
+on: [workflow_dispatch]
+jobs:
+  build_windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - name: Embed VC++ Runtime DLLs
+        shell: cmd
+        run: |
+          copy /Y C:\Windows\System32\vcruntime140.dll build\windows\x64\runner\Release\
+          copy /Y C:\Windows\System32\vcruntime140_1.dll build\windows\x64\runner\Release\
+          copy /Y C:\Windows\System32\msvcp140.dll build\windows\x64\runner\Release\
+          copy /Y C:\Windows\System32\msvcp140_1.dll build\windows\x64\runner\Release\
+          copy /Y C:\Windows\System32\msvcp140_2.dll build\windows\x64\runner\Release\
+          copy /Y C:\Windows\System32\concrt140.dll build\windows\x64\runner\Release\
+      - name: Build Single Setup EXE
+        run: iscc installer.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NeonZen_2.0_Standalone_Setup_EXE
+          path: Output/NeonZen_2.0_Setup.exe

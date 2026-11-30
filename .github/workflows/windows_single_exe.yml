@@ -1,8 +1,5 @@
 name: Build Single EXE for Windows
-on:
-  workflow_dispatch:
-  push:
-    branches: [ main, master ]
+on: [workflow_dispatch]
 
 permissions:
   contents: write
@@ -65,9 +62,55 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: ZenTemple v1.0.${{ github.run_number }}
+          tag_name: v3.0.${{ github.run_number }}
+          name: Дзен Храм v3.0.${{ github.run_number }}
           files: ZenTemple_Setup.exe
+
+  build-neon-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: neon_zen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+      - name: Build Neon Zen Windows Release
+        run: flutter build windows --release
+      - name: Embed VC++ Runtime DLLs
+        shell: cmd
+        run: |
+          copy /Y C:\Windows\System32\vcruntime140.dll build\windows\x64\runner\Release\
+          copy /Y C:\Windows\System32\vcruntime140_1.dll build\windows\x64\runner\Release\
+          copy /Y C:\Windows\System32\msvcp140.dll build\windows\x64\runner\Release\
+          copy /Y C:\Windows\System32\msvcp140_1.dll build\windows\x64\runner\Release\
+          copy /Y C:\Windows\System32\concrt140.dll build\windows\x64\runner\Release\
+      - name: Build Neon Zen Setup EXE
+        run: iscc installer.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NeonZen-Windows-Setup
+          path: neon_zen/Output/NeonZen_2.0_Setup.exe
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v3.0.${{ github.run_number }}
+          name: Екосистема Євгена Гертера v3.0.${{ github.run_number }}
+          files: neon_zen/Output/NeonZen_2.0_Setup.exe
+
+  release-prebuilt-debs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Upload Linux DEB installers to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v3.0.${{ github.run_number }}
+          files: |
+            ZenTemple_Linux_amd64.deb
+            OM_Linux_amd64.deb
+            NeonZen_Linux_amd64.deb
 
   build-linux:
     runs-on: ubuntu-latest
@@ -92,7 +135,7 @@ jobs:
       - name: Upload Linux .deb to Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
+          tag_name: v3.0.${{ github.run_number }}
           files: ZenTemple_Linux_amd64.deb
 
   build-om-windows:
@@ -145,7 +188,7 @@ jobs:
       - name: Release OM_Setup.exe
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
+          tag_name: v3.0.${{ github.run_number }}
           files: om_mantra/OM_Setup.exe
 
   build-om-linux:
@@ -173,5 +216,5 @@ jobs:
       - name: Release OM_Linux_amd64.deb
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
+          tag_name: v3.0.${{ github.run_number }}
           files: om_mantra/OM_Linux_amd64.deb

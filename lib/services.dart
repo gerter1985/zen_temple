@@ -6,8 +6,10 @@ import 'models.dart';
 
 class MediaFetcher {
   static String get _dir => File(Platform.resolvedExecutable).parent.path;
-  static String get ytdlpBin => Platform.isWindows ? "$_dir\\tools\\yt-dlp.exe" : "/usr/local/bin/yt-dlp";
-  static String get mpvBin => Platform.isWindows ? "$_dir\\tools\\mpv.exe" : "mpv";
+  static String get ytdlpBin =>
+      Platform.isWindows ? "$_dir\\tools\\yt-dlp.exe" : "/usr/local/bin/yt-dlp";
+  static String get mpvBin =>
+      Platform.isWindows ? "$_dir\\tools\\mpv.exe" : "mpv";
   static const ytBase = 'https://youtube.com';
   static const imgBase = 'https://i.yt' 'img.com';
 
@@ -86,10 +88,10 @@ class MediaFetcher {
       return ytBase + '/playlist?list=' + listId;
     }
     if (u.startsWith('@')) {
-      return ytBase + '/' + u ;
+      return ytBase + '/' + u;
     }
     if (!u.startsWith('http')) {
-      return ytBase + '/@' + u ;
+      return ytBase + '/@' + u;
     }
     return u;
   }
@@ -110,13 +112,18 @@ class MediaFetcher {
         '--yes-playlist',
         '--dump-json',
         '--ignore-errors',
-                '--no-warnings',
+        '--no-warnings',
         targetUrl,
       ],
-      environment: Platform.isWindows ? null : {'PATH': '/usr/local/bin:/usr/bin:/bin', 'LANG': 'C.UTF-8'},
+      environment: Platform.isWindows
+          ? null
+          : {'PATH': '/usr/local/bin:/usr/bin:/bin', 'LANG': 'C.UTF-8'},
     );
     final out = res.stdout.toString();
-    print('YT_EXIT: ' + res.exitCode.toString() + ' LEN: ' + out.length.toString());
+    print('YT_EXIT: ' +
+        res.exitCode.toString() +
+        ' LEN: ' +
+        out.length.toString());
     final lines = const LineSplitter().convert(out);
     final items = <MediaItem>[];
     for (final line in lines) {
@@ -129,21 +136,27 @@ class MediaFetcher {
         final title = e['title']?.toString() ?? 'Відео';
         if (source.url.startsWith('search:')) {
           final low = title.toLowerCase();
-          if (RegExp(r'[ыэъё]').hasMatch(low) || !RegExp(r'[а-яіїєґ]').hasMatch(low)) continue;
+          if (RegExp(r'[ыэъё]').hasMatch(low) ||
+              !RegExp(r'[а-яіїєґ]').hasMatch(low)) continue;
         }
         items.add(MediaItem(
           id: vid,
           title: title,
           sourceTitle: source.title,
           url: ytBase + '/watch?v=' + vid,
-          thumb: ((e['thumbnails'] is List && (e['thumbnails'] as List).isNotEmpty) ? (e['thumbnails'] as List).last['url']?.toString() : null) ?? (imgBase + '/vi/' + vid + '/hqdefault.jpg'),
+          thumb:
+              ((e['thumbnails'] is List && (e['thumbnails'] as List).isNotEmpty)
+                      ? (e['thumbnails'] as List).last['url']?.toString()
+                      : null) ??
+                  (imgBase + '/vi/' + vid + '/hqdefault.jpg'),
           isYoutube: true,
           durationSec: _safeInt(e['duration']),
         ));
       } catch (_) {}
     }
     if (items.isEmpty) {
-      throw Exception('Порожньо для ' + targetUrl + ' | ' + res.stderr.toString());
+      throw Exception(
+          'Порожньо для ' + targetUrl + ' | ' + res.stderr.toString());
     }
     return items;
   }
@@ -154,32 +167,39 @@ class MediaFetcher {
     if (uri == null || !uri.hasScheme) return [];
     try {
       final resp = await http.get(uri);
-    if (resp.statusCode != 200) return [];
-    final doc =
-        XmlDocument.parse(utf8.decode(resp.bodyBytes, allowMalformed: true));
-    final channelImg =
-        doc.findAllElements('itunes:image').firstOrNull?.getAttribute('href');
-    final items = <MediaItem>[];
-    for (final el in doc.findAllElements('item')) {
-      final epTitle = el.findElements('title').firstOrNull?.innerText.trim() ?? 'Випуск';
-      final lowEp = epTitle.toLowerCase();
-      if (RegExp(r'[ыэъё]').hasMatch(lowEp) || !RegExp(r'[а-яіїєґ]').hasMatch(lowEp)) continue;
-      final enc =
-          el.findElements('enclosure').firstOrNull?.getAttribute('url') ?? '';
-      if (enc.isEmpty) continue;
-      items.add(MediaItem(
-        id: enc.hashCode.toString(),
-        title: el.findElements('title').firstOrNull?.innerText.trim() ?? 'Випуск',
-        sourceTitle: source.title,
-        url: enc,
-        thumb:
-            el.findElements('itunes:image').firstOrNull?.getAttribute('href') ??
-                channelImg,
-        isYoutube: false,
-      ));
+      if (resp.statusCode != 200) return [];
+      final doc =
+          XmlDocument.parse(utf8.decode(resp.bodyBytes, allowMalformed: true));
+      final channelImg =
+          doc.findAllElements('itunes:image').firstOrNull?.getAttribute('href');
+      final items = <MediaItem>[];
+      for (final el in doc.findAllElements('item')) {
+        final epTitle =
+            el.findElements('title').firstOrNull?.innerText.trim() ?? 'Випуск';
+        final lowEp = epTitle.toLowerCase();
+        if (RegExp(r'[ыэъё]').hasMatch(lowEp) ||
+            !RegExp(r'[а-яіїєґ]').hasMatch(lowEp)) continue;
+        final enc =
+            el.findElements('enclosure').firstOrNull?.getAttribute('url') ?? '';
+        if (enc.isEmpty) continue;
+        items.add(MediaItem(
+          id: enc.hashCode.toString(),
+          title: el.findElements('title').firstOrNull?.innerText.trim() ??
+              'Випуск',
+          sourceTitle: source.title,
+          url: enc,
+          thumb: el
+                  .findElements('itunes:image')
+                  .firstOrNull
+                  ?.getAttribute('href') ??
+              channelImg,
+          isYoutube: false,
+        ));
+      }
+      return items;
+    } catch (_) {
+      return [];
     }
-    return items;
-    } catch (_) { return []; }
   }
 
   static Future<String> resolveYoutubeAudioUrl(String watchUrl) async {
@@ -193,7 +213,9 @@ class MediaFetcher {
         '--no-warnings',
         watchUrl,
       ],
-      environment: Platform.isWindows ? null : {'PATH': '/usr/local/bin:/usr/bin:/bin', 'LANG': 'C.UTF-8'},
+      environment: Platform.isWindows
+          ? null
+          : {'PATH': '/usr/local/bin:/usr/bin:/bin', 'LANG': 'C.UTF-8'},
     );
     if (res.exitCode != 0) {
       throw Exception('Помилка аудіопотоку: ' + res.stderr.toString());
@@ -201,7 +223,8 @@ class MediaFetcher {
     return res.stdout.toString().trim().split('\n').first;
   }
 
-  static Future<void> openExternalVideo(String url, {int startSec = 0}) async {
+  static Future<Process> openExternalVideo(String url,
+      {int startSec = 0}) async {
     final args = <String>[
       '--script-opts=ytdl_hook-ytdl_path=' + ytdlpBin,
       '--fs',
@@ -209,11 +232,18 @@ class MediaFetcher {
       '--no-osc',
       '--input-default-bindings=no',
       '--save-position-on-quit',
-      if (startSec > 5) '--start=+' + startSec.toString(),
+      '--no-resume-playback',
+      if (startSec > 0) '--start=+' + startSec.toString(),
       url,
     ];
-    final escConf = File(Directory.systemTemp.path + Platform.pathSeparator + "zen_mpv_esc.conf")..writeAsStringSync('ESC quit\nSPACE cycle pause\nLEFT seek -10\nRIGHT seek 10\n');
-    await Process.start(mpvBin, ['--input-conf=' + escConf.path, ...args], mode: ProcessStartMode.detached);
+    final escConf = File(
+        Directory.systemTemp.path + Platform.pathSeparator + "zen_mpv_esc.conf")
+      ..writeAsStringSync(
+          'ESC quit\nSPACE cycle pause\nLEFT seek -10\nRIGHT seek 10\n');
+    final process =
+        await Process.start(mpvBin, ['--input-conf=' + escConf.path, ...args]);
+    process.stdout.drain<void>();
+    process.stderr.drain<void>();
+    return process;
   }
 }
-

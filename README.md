@@ -1,17 +1,25 @@
-# Дзен Храм (Zen Temple)
+# Екосистема застосунків Євгена Гертера
 
-Бібліотека, аудіокниги, подкасти та YouTube-лекції в одному застосунку.
+У цьому репозиторії зібрані три застосунки:
 
-## Встановлення
+- **Zen Temple / Дзен Храм** — бібліотека, аудіокниги, подкасти та YouTube-лекції.
+- **OM / ОМ • Мантра Медитація** — мантри, санскритські тексти, чотки (мала 108) та історія практики.
+- **Neon Zen 2.0** — медитації, дихання, сон і спокійні фони.
 
-### Windows (10 / 11)
-1. Перейдіть у розділ **[Releases](../../releases/latest)** праворуч.
-2. Завантажте **`ZenTemple_Setup.exe`** та запустіть встановлення.
-3. Усі необхідні компоненти (`mpv`, `yt-dlp`, бібліотеки C++) уже вшиті в інсталятор.
+## Завантаження
 
-### Linux (Ubuntu / Debian / Linux Mint)
-1. Завантажте **`ZenTemple_Linux_amd64.deb`** із розділу **[Releases](../../releases/latest)**.
-2. Встановіть командою в терміналі:
-   ```bash
-   sudo apt install ./ZenTemple_Linux_amd64.deb
-   ```
+Останні інсталятори завжди в **[Releases](../../releases/latest)**:
+
+- `ZenTemple_Setup.exe` / `ZenTemple_Linux_amd64.deb`
+- `OM_Setup.exe` / `OM_Linux_amd64.deb`
+- `NeonZen_Setup.exe` / `NeonZen_Linux_amd64.deb`
+
+Linux встановлення:
+
+```bash
+sudo apt install ./ZenTemple_Linux_amd64.deb
+sudo apt install ./OM_Linux_amd64.deb
+sudo apt install ./NeonZen_Linux_amd64.deb
+```
+
+Автор проєкту: **Євген Гертер**.

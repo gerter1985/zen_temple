@@ -1,0 +1,27 @@
+name: Build Signed Android APK and AAB 2.0
+on: [workflow_dispatch]
+jobs:
+  build_android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Free Disk Space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY"
+          sudo docker image prune --all --force || true
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+      - run: flutter pub get
+      - run: flutter build apk --release --android-skip-build-dependency-validation
+      - run: flutter build appbundle --release --android-skip-build-dependency-validation
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NeonZen_2.0_Signed_Android_Release
+          path: |
+            build/app/outputs/flutter-apk/app-release.apk
+            build/app/outputs/bundle/release/app-release.aab

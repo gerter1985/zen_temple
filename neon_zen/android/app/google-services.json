@@ -1,0 +1,98 @@
+{
+  "project_info": {
+    "project_number": "877714891426",
+    "project_id": "neon-zen-cloud",
+    "storage_bucket": "neon-zen-cloud.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:877714891426:android:d3edb334f611b88a936dfb",
+        "android_client_info": {
+          "package_name": "com.evgengerter.neonzen"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "877714891426-ghn69h95gda35aidtv7arrr4sv667dn0.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAArPnJ_FjMwjAhw9ZWYdG97fN0XXdt9QM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "877714891426-ghn69h95gda35aidtv7arrr4sv667dn0.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "877714891426-o8nramk2fceq5u955c9tio2kfbi0il5r.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.meditationApp"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:877714891426:android:cb6b3580d88460bf936dfb",
+        "android_client_info": {
+          "package_name": "com.example.meditation_app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "877714891426-al97k3ob8665ubcm578nephgbchvt5jj.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.meditation_app",
+            "certificate_hash": "a58e940a6103f586192a3deb6b5ed345c9015a11"
+          }
+        },
+        {
+          "client_id": "877714891426-e70nfsa54fkk8a6unkmvangv09f117ve.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.meditation_app",
+            "certificate_hash": "2ec26a5a1b7ba2569c8fa0a2094672088f2772df"
+          }
+        },
+        {
+          "client_id": "877714891426-ghn69h95gda35aidtv7arrr4sv667dn0.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAArPnJ_FjMwjAhw9ZWYdG97fN0XXdt9QM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "877714891426-ghn69h95gda35aidtv7arrr4sv667dn0.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "877714891426-o8nramk2fceq5u955c9tio2kfbi0il5r.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.meditationApp"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
