@@ -2,6 +2,8 @@ name: Herter Music Windows build
 
 on:
   push:
+    branches:
+      - "**"
     paths:
       - "herter-music/**"
       - ".github/workflows/herter_music_windows.yml"
