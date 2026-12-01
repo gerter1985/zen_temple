@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+build/
+dist/
+dist-installer/
+tools/
+torrent_engine/node_modules/
+node.zip
+node_tmp/
+mpv.7z
+mpv_tmp/
+*.spec

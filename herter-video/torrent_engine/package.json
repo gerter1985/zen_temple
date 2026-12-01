@@ -1,0 +1,10 @@
+{
+  "name": "herter-video-torrent-engine",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Локальний стрімінг торентів для Herter Video",
+  "dependencies": {
+    "webtorrent": "^3.0.21"
+  }
+}
