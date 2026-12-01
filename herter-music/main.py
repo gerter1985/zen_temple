@@ -128,6 +128,14 @@ class MainWindow(QMainWindow):
         self._closing = False
         self._engine_error_shown = False
         self._restored = False
+        self._yt_save_timer = QTimer(self)
+        self._yt_save_timer.setSingleShot(True)
+        self._yt_save_timer.setInterval(1200)
+        self._yt_save_timer.timeout.connect(self._save_youtube)
+        self._playlists_save_timer = QTimer(self)
+        self._playlists_save_timer.setSingleShot(True)
+        self._playlists_save_timer.setInterval(1200)
+        self._playlists_save_timer.timeout.connect(self._save_playlists)
         self._load_playlists()
         self._load_youtube()
 
@@ -426,6 +434,7 @@ class MainWindow(QMainWindow):
         layout.addLayout(sort_row)
 
         self.delegate = TrackDelegate(self)
+        self.delegate.cover_provider = self._list_cover
         self.playlist = QListWidget()
         self.playlist.setObjectName("Playlist")
         self.playlist.setItemDelegate(self.delegate)
@@ -441,6 +450,7 @@ class MainWindow(QMainWindow):
         hint = QLabel(
             "Подвійний клік — відтворити.\n"
             "«+» біля списку — додати треки, «+» біля назви — новий плейліст.\n"
+            "Правий клік на YouTube-треку — додати його до власного плейліста.\n"
             "Кнопка з диском — музика з флешки. Файли можна перетягнути у вікно."
         )
         hint.setObjectName("Tiny")
@@ -1090,10 +1100,32 @@ class MainWindow(QMainWindow):
         self._cover_cache[key] = pixmap if pixmap is not None else False
         return pixmap
 
+    def _list_cover(self, track):
+        if not isinstance(track, dict):
+            return None
+        if track.get("source") == "youtube":
+            return self._youtube_cover(track)
+        path = track.get("path")
+        return self._cover_for(path) if path else None
+
+    def _load_youtube_cover_file(self, path):
+        pixmap = self._pixmap_from_file(path)
+        if pixmap is not None:
+            return pixmap
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        self._cover_cache.pop("\0yt:" + path, None)
+        return None
+
     def _youtube_cover(self, track):
         path = track.get("cover_path")
         if path and os.path.isfile(path):
-            return self._pixmap_from_file(path)
+            pixmap = self._load_youtube_cover_file(path)
+            if pixmap is not None:
+                return pixmap
+            track["cover_path"] = ""
         self._request_youtube_thumb(track)
         return None
 
@@ -1103,11 +1135,14 @@ class MainWindow(QMainWindow):
             return
         destination = thumb_path_for(COVERS_DIR, video_id)
         if os.path.isfile(destination):
-            track["cover_path"] = destination
-            return
-        url = track.get("thumbnail") or (
-            "https://i.ytimg.com/vi/%s/hqdefault.jpg" % video_id
-        )
+            pixmap = self._load_youtube_cover_file(destination)
+            if pixmap is not None:
+                track["cover_path"] = destination
+                self._yt_save_timer.start()
+                self._playlists_save_timer.start()
+                return pixmap
+            track["cover_path"] = ""
+        url = "https://i.ytimg.com/vi/%s/hqdefault.jpg" % video_id
         task = ThumbnailTask(video_id, url, destination, self)
         task.done.connect(self._on_yt_thumb_ready)
         task.failed.connect(self._on_yt_thumb_failed)
@@ -1122,6 +1157,17 @@ class MainWindow(QMainWindow):
             for entry in playlist.get("entries") or []:
                 if isinstance(entry, dict) and entry.get("video_id") == video_id:
                     entry["cover_path"] = path
+        for items in self.playlists.values():
+            for entry in items:
+                if (
+                    isinstance(entry, dict)
+                    and entry.get("source") == "youtube"
+                    and entry.get("video_id") == video_id
+                ):
+                    entry["cover_path"] = path
+        self._yt_save_timer.start()
+        self._playlists_save_timer.start()
+        self.playlist.viewport().update()
         track = self._current_track()
         if track is None or track.get("video_id") != video_id:
             return
@@ -1146,44 +1192,55 @@ class MainWindow(QMainWindow):
         if self.active_yt is not None:
             self._rebuild_youtube_playlist(text)
             return
-        allowed = None
-        if self.active_playlist is not None:
-            allowed = set(self.playlists.get(self.active_playlist, []))
         rows = []
-        for index, track in enumerate(self.tracks):
-            if allowed is not None and track.get("path") not in allowed:
-                continue
-            if text:
-                haystack = " ".join(
-                    str(track.get(key, ""))
-                    for key in ("title", "artist", "album", "genre", "year", "path")
-                ).lower()
-                if text not in haystack:
+        if self.active_playlist is not None:
+            for index, item in enumerate(
+                self.playlists.get(self.active_playlist, [])
+            ):
+                track = self._playlist_track(item)
+                if track is None:
                     continue
-            rows.append((index, track))
-
-        if self.sort_key == "title":
-            rows.sort(key=lambda row: (
-                (row[1].get("title") or "").lower(),
-                (row[1].get("artist") or "").lower(),
-            ))
-        elif self.sort_key == "artist":
-            rows.sort(key=lambda row: (
-                (row[1].get("artist") or "").lower(),
-                (row[1].get("album") or "").lower(),
-                self._track_number(row[1]),
-                (row[1].get("title") or "").lower(),
-            ))
-        elif self.sort_key == "album":
-            rows.sort(key=lambda row: (
-                (row[1].get("album") or "").lower(),
-                self._track_number(row[1]),
-                (row[1].get("title") or "").lower(),
-            ))
-        elif self.sort_key == "duration":
-            rows.sort(key=lambda row: float(row[1].get("duration") or 0))
+                if text:
+                    haystack = " ".join(
+                        str(track.get(key, ""))
+                        for key in ("title", "artist", "album", "path")
+                    ).lower()
+                    if text not in haystack:
+                        continue
+                rows.append((index, track))
         else:
-            rows.sort(key=lambda row: (row[1].get("path") or "").lower())
+            for index, track in enumerate(self.tracks):
+                if text:
+                    haystack = " ".join(
+                        str(track.get(key, ""))
+                        for key in ("title", "artist", "album", "genre", "year", "path")
+                    ).lower()
+                    if text not in haystack:
+                        continue
+                rows.append((index, track))
+
+            if self.sort_key == "title":
+                rows.sort(key=lambda row: (
+                    (row[1].get("title") or "").lower(),
+                    (row[1].get("artist") or "").lower(),
+                ))
+            elif self.sort_key == "artist":
+                rows.sort(key=lambda row: (
+                    (row[1].get("artist") or "").lower(),
+                    (row[1].get("album") or "").lower(),
+                    self._track_number(row[1]),
+                    (row[1].get("title") or "").lower(),
+                ))
+            elif self.sort_key == "album":
+                rows.sort(key=lambda row: (
+                    (row[1].get("album") or "").lower(),
+                    self._track_number(row[1]),
+                    (row[1].get("title") or "").lower(),
+                ))
+            elif self.sort_key == "duration":
+                rows.sort(key=lambda row: float(row[1].get("duration") or 0))
+            else:
+                rows.sort(key=lambda row: (row[1].get("path") or "").lower())
 
         self.playlist.blockSignals(True)
         self.playlist.clear()
@@ -1262,7 +1319,11 @@ class MainWindow(QMainWindow):
                 (self.yt_playlists.get(self.active_yt) or {}).get("entries") or []
             )
         elif self.active_playlist is not None:
-            total = len(set(self.playlists.get(self.active_playlist, [])))
+            total = len({
+                self._playlist_item_key(item)
+                for item in self.playlists.get(self.active_playlist, [])
+                if self._playlist_item_key(item)
+            })
         else:
             total = len(self.tracks)
         if visible == total:
@@ -1284,6 +1345,49 @@ class MainWindow(QMainWindow):
         self._rebuild_playlist()
 
     # -------------------------------------------------------------- playlists
+    @staticmethod
+    def _playlist_item_key(item):
+        if isinstance(item, str):
+            return item.strip()
+        if isinstance(item, dict):
+            if item.get("source") == "youtube":
+                return item.get("path") or (
+                    "yt:%s" % item.get("video_id", "")
+                )
+            path = item.get("path")
+            return path.strip() if isinstance(path, str) else ""
+        return ""
+
+    def _playlist_track(self, item):
+        key = self._playlist_item_key(item)
+        if not key:
+            return None
+        if isinstance(item, dict):
+            if item.get("source") == "youtube":
+                video_id = item.get("video_id") or ""
+                if not item.get("webpage_url") and video_id:
+                    item["webpage_url"] = (
+                        "https://www.youtube.com/watch?v=%s" % video_id
+                    )
+                if video_id:
+                    cached = thumb_path_for(COVERS_DIR, video_id)
+                    current = item.get("cover_path")
+                    if os.path.isfile(cached) and not (
+                        current and os.path.isfile(current)
+                    ):
+                        item["cover_path"] = cached
+                return item
+            path = item.get("path")
+            if path:
+                for track in self.tracks:
+                    if track.get("path") == path:
+                        return track
+            return item
+        for track in self.tracks:
+            if track.get("path") == item:
+                return track
+        return None
+
     def _load_playlists(self):
         self.playlists = {}
         try:
@@ -1293,13 +1397,31 @@ class MainWindow(QMainWindow):
             return
         if not isinstance(data, dict):
             return
-        for name, paths in data.items():
-            if isinstance(name, str) and isinstance(paths, list):
-                cleaned = []
-                for path in paths:
-                    if isinstance(path, str) and path not in cleaned:
-                        cleaned.append(path)
-                self.playlists[name] = cleaned
+        for name, items in data.items():
+            if not isinstance(name, str) or not isinstance(items, list):
+                continue
+            cleaned = []
+            seen = set()
+            for item in items:
+                if isinstance(item, str):
+                    key = item.strip()
+                    if not key or key in seen:
+                        continue
+                    cleaned.append(key)
+                    seen.add(key)
+                    continue
+                if not isinstance(item, dict):
+                    continue
+                if item.get("source") != "youtube":
+                    continue
+                key = self._playlist_item_key(item)
+                if not key or key in seen:
+                    continue
+                copied = dict(item)
+                copied["source"] = "youtube"
+                cleaned.append(copied)
+                seen.add(key)
+            self.playlists[name] = cleaned
 
     def _save_playlists(self):
         try:
@@ -1561,6 +1683,22 @@ class MainWindow(QMainWindow):
         add_youtube.triggered.connect(self._add_youtube_playlist)
         menu.addAction(add_youtube)
         if self.active_yt is not None:
+            copy_menu = menu.addMenu("Додати весь плейлист у власний")
+            entries = (
+                self.yt_playlists.get(self.active_yt) or {}
+            ).get("entries") or []
+            for name in self.playlists:
+                action = copy_menu.addAction(name)
+                action.triggered.connect(
+                    lambda _checked=False, n=name, e=entries:
+                    self._add_youtube_entries_to_playlist(n, e)
+                )
+            copy_menu.addSeparator()
+            copy_new = copy_menu.addAction("Новий плейліст…")
+            copy_new.triggered.connect(
+                lambda: self._add_youtube_entries_to_new_playlist(entries)
+            )
+            menu.addSeparator()
             refresh = QAction("Оновити з YouTube", self)
             refresh.triggered.connect(self._refresh_youtube_playlist)
             remove = QAction("Видалити плейлист YouTube…", self)
@@ -1623,10 +1761,13 @@ class MainWindow(QMainWindow):
         if name not in self.playlists:
             return
         current = self.playlists[name]
+        keys = {self._playlist_item_key(item) for item in current}
         added = 0
         for path in paths:
-            if path and path not in current:
-                current.append(path)
+            key = (path or "").strip()
+            if key and key not in keys:
+                current.append(key)
+                keys.add(key)
                 added += 1
         if added:
             self._save_playlists()
@@ -1635,25 +1776,104 @@ class MainWindow(QMainWindow):
                 "Додано у плейліст «%s»: %d" % (name, added)
             )
 
-    def _add_path_to_new_playlist(self, path):
+    def _add_track_to_playlist(self, name, track):
+        if name not in self.playlists or not isinstance(track, dict):
+            return False
+        key = self._playlist_item_key(track)
+        if not key:
+            return False
+        current = self.playlists[name]
+        if any(self._playlist_item_key(item) == key for item in current):
+            return False
+        if track.get("source") == "youtube":
+            current.append(dict(track))
+        else:
+            path = track.get("path")
+            if not path:
+                return False
+            current.append(path)
+        self._save_playlists()
+        return True
+
+    def _add_track_to_new_playlist(self, track):
+        if not isinstance(track, dict):
+            return
         name, ok = QInputDialog.getText(
             self, "Новий плейліст", "Назва плейліста:", text="Мій плейліст"
         )
         if not ok:
             return
         name = self._unique_playlist_name(name)
-        self.playlists[name] = [path]
+        self.playlists[name] = []
+        self._add_track_to_playlist(name, track)
+        self.active_yt = None
         self.active_playlist = name
         self._save_playlists()
         self._refresh_playlist_combo()
         self._rebuild_playlist()
 
-    def _remove_from_active_playlist(self, path):
+    def _add_path_to_new_playlist(self, path):
+        key = (path or "").strip()
+        if not key:
+            return
+        name, ok = QInputDialog.getText(
+            self, "Новий плейліст", "Назва плейліста:", text="Мій плейліст"
+        )
+        if not ok:
+            return
+        name = self._unique_playlist_name(name)
+        self.playlists[name] = [key]
+        self.active_playlist = name
+        self._save_playlists()
+        self._refresh_playlist_combo()
+        self._rebuild_playlist()
+
+    def _add_youtube_entries_to_playlist(self, name, entries):
+        if name not in self.playlists:
+            return
+        current = self.playlists[name]
+        keys = {self._playlist_item_key(item) for item in current}
+        added = 0
+        for entry in entries:
+            if not isinstance(entry, dict) or entry.get("source") != "youtube":
+                continue
+            key = self._playlist_item_key(entry)
+            if not key or key in keys:
+                continue
+            current.append(dict(entry))
+            keys.add(key)
+            added += 1
+        if added:
+            self._save_playlists()
+            self._rebuild_playlist()
+            self.statusBar().showMessage(
+                "Додано у плейліст «%s»: %d" % (name, added)
+            )
+
+    def _add_youtube_entries_to_new_playlist(self, entries):
+        name, ok = QInputDialog.getText(
+            self, "Новий плейліст", "Назва плейліста:", text="Мій плейліст"
+        )
+        if not ok:
+            return
+        name = self._unique_playlist_name(name)
+        self.playlists[name] = []
+        self._add_youtube_entries_to_playlist(name, entries)
+        self.active_yt = None
+        self.active_playlist = name
+        self._save_playlists()
+        self._refresh_playlist_combo()
+        self._rebuild_playlist()
+
+    def _remove_from_active_playlist(self, key):
         name = self.active_playlist
         if name is None:
             return
-        paths = [p for p in self.playlists.get(name, []) if p != path]
-        self.playlists[name] = paths
+        self.playlists[name] = [
+            item
+            for item in self.playlists.get(name, [])
+            if self._playlist_item_key(item) != key
+        ]
         self._save_playlists()
         self._rebuild_playlist()
 
@@ -1713,6 +1933,25 @@ class MainWindow(QMainWindow):
             open_url = QAction("Відкрити на YouTube", self)
             open_url.triggered.connect(lambda: self._open_url(url))
             menu.addAction(open_url)
+        menu.addSeparator()
+        add_menu = menu.addMenu("Додати до плейліста")
+        for name in self.playlists:
+            action = add_menu.addAction(name)
+            action.triggered.connect(
+                lambda _checked=False, n=name: self._add_track_to_playlist(n, data)
+            )
+        add_menu.addSeparator()
+        action_new = add_menu.addAction("Новий плейліст…")
+        action_new.triggered.connect(
+            lambda: self._add_track_to_new_playlist(data)
+        )
+        if self.active_playlist is not None:
+            remove_from_playlist = QAction("Прибрати з цього плейліста", self)
+            remove_from_playlist.triggered.connect(
+                lambda: self._remove_from_active_playlist(data.get("path"))
+            )
+            menu.addSeparator()
+            menu.addAction(remove_from_playlist)
         if self.active_yt is not None:
             remove = QAction("Прибрати з плейлиста YouTube", self)
             remove.triggered.connect(
@@ -1768,9 +2007,12 @@ class MainWindow(QMainWindow):
             return
         was_current = path == self.current_path
         del self.tracks[index]
-        for name, paths in self.playlists.items():
-            if path in paths:
-                self.playlists[name] = [p for p in paths if p != path]
+        for name, items in self.playlists.items():
+            self.playlists[name] = [
+                item
+                for item in items
+                if not (isinstance(item, str) and item == path)
+            ]
         self._save_playlists()
         self._after_tracks_changed()
         if was_current:
@@ -2257,6 +2499,10 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         self._closing = True
         self._save_state()
+        self._yt_save_timer.stop()
+        self._playlists_save_timer.stop()
+        self._save_youtube()
+        self._save_playlists()
         self.settings.setValue("window/geometry", self.saveGeometry())
         self.settings.sync()
         if self._scan_task is not None and self._scan_task.isRunning():

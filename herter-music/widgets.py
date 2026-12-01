@@ -249,6 +249,7 @@ class TrackDelegate(QStyledItemDelegate):
         self.text = QColor("#eef1f8")
         self.muted = QColor("#8a91a6")
         self.playing_path = None
+        self.cover_provider = None
 
     def set_colors(self, accent, text, muted):
         self.accent = QColor(accent)
@@ -293,15 +294,65 @@ class TrackDelegate(QStyledItemDelegate):
         title_font.setWeight(QFont.DemiBold)
         title_font.setPointSizeF(base_size + 0.5)
 
+        number_width = 26
         painter.setFont(small_font)
         painter.setPen(self.accent if playing else self.muted)
         painter.drawText(
-            QRectF(rect.left() + 14, rect.top(), 30, rect.height()),
+            QRectF(rect.left() + 8, rect.top(), number_width, rect.height()),
             Qt.AlignVCenter | Qt.AlignLeft,
             "%02d" % (index.row() + 1),
         )
 
-        left = rect.left() + 50
+        cover_size = 38.0
+        cover_x = rect.left() + 40
+        cover_y = rect.center().y() - cover_size / 2.0
+        cover_rect = QRectF(cover_x, cover_y, cover_size, cover_size)
+        cover = None
+        if callable(self.cover_provider):
+            try:
+                cover = self.cover_provider(data)
+            except Exception:  # noqa: BLE001
+                cover = None
+        painter.save()
+        cover_path = QPainterPath()
+        cover_path.addRoundedRect(cover_rect, 9, 9)
+        painter.setClipPath(cover_path)
+        if cover is not None and not cover.isNull():
+            scaled = cover.scaled(
+                int(cover_size),
+                int(cover_size),
+                Qt.KeepAspectRatioByExpanding,
+                Qt.SmoothTransformation,
+            )
+            offset_x = max(0, (scaled.width() - int(cover_size)) // 2)
+            offset_y = max(0, (scaled.height() - int(cover_size)) // 2)
+            painter.drawPixmap(
+                int(cover_x),
+                int(cover_y),
+                scaled.copy(
+                    offset_x,
+                    offset_y,
+                    int(cover_size),
+                    int(cover_size),
+                ),
+            )
+        else:
+            gradient = QLinearGradient(
+                cover_x, cover_y, cover_x + cover_size, cover_y + cover_size
+            )
+            gradient.setColorAt(0.0, QColor(self.accent))
+            gradient.setColorAt(1.0, self.accent.darker(155))
+            painter.fillPath(cover_path, gradient)
+            letter_font = QFont(option.font)
+            letter_font.setWeight(QFont.Bold)
+            letter_font.setPixelSize(18)
+            painter.setFont(letter_font)
+            painter.setPen(QColor(255, 255, 255, 220))
+            letter = (data.get("title") or data.get("artist") or "♪").strip()
+            painter.drawText(cover_rect, Qt.AlignCenter, (letter[:1] or "♪").upper())
+        painter.restore()
+
+        left = cover_x + cover_size + 10
         duration_text = fmt_duration(data.get("duration") or 0)
         duration_width = max(
             48,

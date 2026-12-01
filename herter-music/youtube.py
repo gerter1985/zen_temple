@@ -90,6 +90,8 @@ def _thumbnail_url(video_id):
 
 
 def _pick_thumbnail(entry, video_id):
+    if video_id:
+        return _thumbnail_url(video_id)
     thumbnails = entry.get("thumbnails")
     if isinstance(thumbnails, list) and thumbnails:
         best = None
@@ -104,8 +106,6 @@ def _pick_thumbnail(entry, video_id):
                 best_width = width
         if best:
             return best
-    if video_id:
-        return _thumbnail_url(video_id)
     return ""
 
 
