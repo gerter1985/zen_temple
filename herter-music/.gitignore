@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+build/
+tools/
+dist-installer/
+mpv.7z
+mpv_tmp/
+*.spec

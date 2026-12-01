@@ -1,0 +1,360 @@
+"""Аудіо-рушій Herter Music.
+
+Керує плеєром mpv через його IPC-протокол (JSON по unix-сокету).
+mpv обрано тому, що він відтворює практично будь-який аудіоформат.
+"""
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+from PyQt5.QtCore import QObject, QTimer, pyqtSignal
+
+IS_WINDOWS = os.name == "nt"
+
+
+def find_mpv():
+    """Знаходить виконуваний файл mpv (системний або вбудований поруч з програмою)."""
+    name = "mpv.exe" if IS_WINDOWS else "mpv"
+    env = os.environ.get("HERTER_MPV")
+    if env and os.path.exists(env):
+        return env
+    candidates = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(os.path.join(meipass, "tools", name))
+    base = os.path.dirname(os.path.abspath(__file__))
+    candidates.append(os.path.join(base, "tools", name))
+    candidates.append(
+        os.path.join(os.path.dirname(os.path.abspath(sys.executable)), "tools", name)
+    )
+    for candidate in candidates:
+        if os.path.exists(candidate):
+            return candidate
+    found = shutil.which("mpv")
+    return found or "mpv"
+
+
+class MpvEngine(QObject):
+    positionChanged = pyqtSignal(float)
+    durationChanged = pyqtSignal(float)
+    pauseChanged = pyqtSignal(bool)
+    volumeChanged = pyqtSignal(int)
+    metadataChanged = pyqtSignal(dict)
+    mediaInfoChanged = pyqtSignal(dict)
+    fileLoaded = pyqtSignal()
+    endFile = pyqtSignal(str)
+    errorOccurred = pyqtSignal(str)
+    idleChanged = pyqtSignal(bool)
+
+    def __init__(self, extra_args=None, parent=None):
+        super().__init__(parent)
+        self._extra_args = list(extra_args or [])
+        self._proc = None
+        self._sock = None
+        self._reader = None
+        self._running = False
+        self._lock = threading.Lock()
+        self._req_id = 0
+        self._pending = {}
+        self._props = {}
+        self._socket_path = os.path.join(
+            tempfile.gettempdir(), "herter-music-%d.sock" % os.getpid()
+        )
+        if IS_WINDOWS:
+            self._socket_path = r"\\.\pipe\herter-music-%d" % os.getpid()
+        self._poll = QTimer(self)
+        self._poll.setInterval(200)
+        self._poll.timeout.connect(self._poll_position)
+
+    # ------------------------------------------------------------------ life
+    def start(self):
+        self._remove_stale_socket()
+        args = [
+            find_mpv(),
+            "--idle=yes",
+            "--no-video",
+            "--no-terminal",
+            "--force-window=no",
+            "--audio-display=no",
+            "--gapless-audio=yes",
+            "--keep-open=no",
+            "--input-ipc-server=" + self._socket_path,
+            "--volume-max=130",
+            "--volume=80",
+            "--msg-level=all=warn",
+        ]
+        args += self._extra_args
+        try:
+            self._proc = subprocess.Popen(
+                args,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+            )
+        except FileNotFoundError:
+            if IS_WINDOWS:
+                message = "Не знайдено mpv.exe поруч із програмою."
+            else:
+                message = (
+                    "Не знайдено програму mpv. Встанови її командою: "
+                    "sudo apt install mpv"
+                )
+            self.errorOccurred.emit(message)
+            return False
+
+        deadline = time.time() + 8.0
+        if IS_WINDOWS:
+            sock = None
+            while time.time() < deadline:
+                try:
+                    sock = open(self._socket_path, "r+b")
+                    break
+                except OSError:
+                    if self._proc.poll() is not None:
+                        self.errorOccurred.emit("mpv завершився одразу після запуску.")
+                        return False
+                    time.sleep(0.05)
+            if sock is None:
+                self.errorOccurred.emit("Не вдалося під'єднатися до mpv.")
+                return False
+        else:
+            while time.time() < deadline:
+                if os.path.exists(self._socket_path):
+                    break
+                if self._proc.poll() is not None:
+                    self.errorOccurred.emit("mpv завершився одразу після запуску.")
+                    return False
+                time.sleep(0.05)
+
+            try:
+                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                sock.settimeout(5.0)
+                sock.connect(self._socket_path)
+                sock.settimeout(None)
+            except OSError as exc:
+                self.errorOccurred.emit("Не вдалося під'єднатися до mpv: %s" % exc)
+                return False
+
+        self._sock = sock
+        self._running = True
+        self._reader = threading.Thread(target=self._read_loop, daemon=True)
+        self._reader.start()
+
+        for name in (
+            "pause",
+            "volume",
+            "duration",
+            "metadata",
+            "media-title",
+            "audio-params",
+            "file-format",
+            "idle-active",
+        ):
+            self._observe(name)
+        self._poll.start()
+        return True
+
+    def shutdown(self):
+        self._running = False
+        self._poll.stop()
+        self._send({"command": ["quit"]})
+        time.sleep(0.05)
+        if self._sock is not None:
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+            self._sock = None
+        if self._proc is not None:
+            try:
+                self._proc.terminate()
+                self._proc.wait(timeout=2)
+            except Exception:
+                pass
+            self._proc = None
+        self._remove_stale_socket()
+
+    # --------------------------------------------------------------- helpers
+    def _remove_stale_socket(self):
+        if IS_WINDOWS:
+            return
+        try:
+            if os.path.exists(self._socket_path):
+                os.unlink(self._socket_path)
+        except OSError:
+            pass
+
+    def _send(self, payload):
+        if self._sock is None or not self._running:
+            return
+        data = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
+        with self._lock:
+            try:
+                if IS_WINDOWS:
+                    self._sock.write(data)
+                    self._sock.flush()
+                else:
+                    self._sock.sendall(data)
+            except OSError:
+                pass
+
+    def _observe(self, name):
+        self._req_id += 1
+        self._send({"command": ["observe_property", self._req_id, name]})
+
+    def _request(self, command, callback):
+        if self._sock is None or not self._running:
+            return
+        self._req_id += 1
+        rid = self._req_id
+        self._pending[rid] = callback
+        self._send({"command": command, "request_id": rid})
+
+    def _read_loop(self):
+        reader = self._sock if IS_WINDOWS else self._sock.makefile("rb")
+        while self._running:
+            try:
+                line = reader.readline()
+            except (OSError, ValueError):
+                break
+            if not line:
+                break
+            try:
+                message = json.loads(line.decode("utf-8", "replace"))
+            except ValueError:
+                continue
+            if "request_id" in message:
+                callback = self._pending.pop(message.get("request_id"), None)
+                if callback is not None:
+                    try:
+                        callback(message.get("error", ""), message.get("data"))
+                    except Exception:
+                        pass
+            elif "event" in message:
+                self._handle_event(message)
+        self._running = False
+
+    def _handle_event(self, message):
+        event = message.get("event")
+        if event == "property-change":
+            name = message.get("name")
+            data = message.get("data")
+            self._props[name] = data
+            if name == "pause" and data is not None:
+                self.pauseChanged.emit(bool(data))
+            elif name == "volume" and data is not None:
+                try:
+                    self.volumeChanged.emit(int(round(float(data))))
+                except (TypeError, ValueError):
+                    pass
+            elif name == "duration" and data is not None:
+                try:
+                    self.durationChanged.emit(float(data))
+                except (TypeError, ValueError):
+                    pass
+            elif name == "metadata":
+                self.metadataChanged.emit(data or {})
+            elif name in ("audio-params", "file-format"):
+                self._emit_media_info()
+            elif name == "idle-active":
+                self.idleChanged.emit(bool(data))
+        elif event == "file-loaded":
+            self.fileLoaded.emit()
+        elif event == "end-file":
+            self.endFile.emit(str(message.get("reason", "")))
+        elif event == "shutdown":
+            self._running = False
+
+    def _emit_media_info(self):
+        self.mediaInfoChanged.emit(
+            {
+                "file-format": self._props.get("file-format"),
+                "audio-params": self._props.get("audio-params"),
+            }
+        )
+
+    def _poll_position(self):
+        if not self._running:
+            return
+
+        def callback(error, data):
+            if error == "success" and data is not None:
+                try:
+                    self.positionChanged.emit(float(data))
+                except (TypeError, ValueError):
+                    pass
+
+        self._request(["get_property", "time-pos"], callback)
+
+    # -------------------------------------------------------------- commands
+    def play(self, path):
+        self._send({"command": ["loadfile", path, "replace"]})
+        self._send({"command": ["set_property", "pause", False]})
+
+    def set_pause(self, paused):
+        self._send({"command": ["set_property", "pause", bool(paused)]})
+
+    def toggle_pause(self):
+        self.set_pause(not bool(self._props.get("pause", False)))
+
+    def is_paused(self):
+        return bool(self._props.get("pause", False))
+
+    def seek(self, seconds):
+        self._send({"command": ["seek", max(0.0, float(seconds)), "absolute+exact"]})
+
+    def set_volume(self, value):
+        value = max(0, min(130, int(value)))
+        self._send({"command": ["set_property", "volume", value]})
+
+    def set_speed(self, value):
+        self._send({"command": ["set_property", "speed", float(value)]})
+
+    def set_audio_device(self, device):
+        if device:
+            self._send({"command": ["set_property", "audio-device", device]})
+
+    def set_normalize(self, enabled):
+        if enabled:
+            self._send({"command": ["af", "set", "dynaudnorm"]})
+        else:
+            self._send({"command": ["af", "set", ""]})
+
+    def stop(self):
+        self._send({"command": ["stop"]})
+
+    @staticmethod
+    def list_audio_devices():
+        """Повертає список (назва, опис) доступних аудіопристроїв mpv."""
+        devices = [("auto", "Автоматично")]
+        try:
+            out = subprocess.run(
+                [find_mpv(), "--audio-device=help"],
+                capture_output=True,
+                text=True,
+                timeout=4,
+            ).stdout
+        except Exception:
+            return devices
+        seen = {"auto"}
+        for line in out.splitlines():
+            line = line.strip()
+            if not line or line.startswith("List of detected") or line.startswith("--"):
+                continue
+            if line.startswith("'") or line.startswith('"'):
+                parts = line.split("' " if line.startswith("'") else '" ')
+                if len(parts) >= 2:
+                    name = parts[0].strip("'\" ")
+                    desc = parts[1].strip()
+                    if not name or name in seen:
+                        continue
+                    seen.add(name)
+                    devices.append((name, desc or name))
+        return devices

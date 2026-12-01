@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1a1d29"/>
+      <stop offset="1" stop-color="#0b0c11"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7C5CFF"/>
+      <stop offset="1" stop-color="#22D3EE"/>
+    </linearGradient>
+    <radialGradient id="vinyl" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0.55" stop-color="#191919"/>
+      <stop offset="1" stop-color="#070707"/>
+    </radialGradient>
+    <radialGradient id="shine" cx="0.35" cy="0.3" r="0.75">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.16"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.02"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
+  <circle cx="128" cy="128" r="88" fill="url(#vinyl)" stroke="#2a2e3d" stroke-width="3"/>
+  <circle cx="128" cy="128" r="76" fill="none" stroke="#ffffff" stroke-opacity="0.05" stroke-width="1"/>
+  <circle cx="128" cy="128" r="68" fill="none" stroke="#ffffff" stroke-opacity="0.06" stroke-width="1"/>
+  <circle cx="128" cy="128" r="60" fill="none" stroke="#ffffff" stroke-opacity="0.05" stroke-width="1"/>
+  <circle cx="128" cy="128" r="52" fill="none" stroke="#ffffff" stroke-opacity="0.05" stroke-width="1"/>
+  <circle cx="128" cy="128" r="44" fill="none" stroke="#ffffff" stroke-opacity="0.04" stroke-width="1"/>
+  <circle cx="128" cy="128" r="88" fill="url(#shine)"/>
+  <circle cx="128" cy="128" r="30" fill="url(#accent)"/>
+  <circle cx="128" cy="128" r="7" fill="#0b0c11"/>
+  <path d="M168 52 l4 44 c1 12 -8 18 -18 18 c-9 0 -16 -5 -16 -13 c0 -9 8 -14 16 -14 c3 0 5 0 7 1 l-3 -28 l-22 6 l0 10 l-8 0 l0 -14 l36 -10 z" fill="url(#accent)" opacity="0.95"/>
+</svg>
