@@ -158,8 +158,8 @@ class MainWindow(QMainWindow):
         if started:
             self.engine.set_volume(get_value(self.settings, "player/volume"))
             self.engine.set_speed(get_value(self.settings, "player/speed"))
-            if get_value(self.settings, "player/normalize"):
-                self.engine.set_normalize(True)
+            self.engine.set_normalize(get_value(self.settings, "player/normalize"))
+            self._apply_eq_settings()
             device = get_value(self.settings, "player/audio_device")
             if device:
                 self.engine.set_audio_device(device)
@@ -441,7 +441,7 @@ class MainWindow(QMainWindow):
         self.playlist.setMouseTracking(True)
         self.playlist.setUniformItemSizes(True)
         self.playlist.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-        self.playlist.setSelectionMode(QListWidget.SingleSelection)
+        self.playlist.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.playlist.itemDoubleClicked.connect(self._playlist_activated)
         self.playlist.setContextMenuPolicy(Qt.CustomContextMenu)
         self.playlist.customContextMenuRequested.connect(self._playlist_context_menu)
@@ -450,7 +450,7 @@ class MainWindow(QMainWindow):
         hint = QLabel(
             "Подвійний клік — відтворити.\n"
             "«+» біля списку — додати треки, «+» біля назви — новий плейліст.\n"
-            "Правий клік на YouTube-треку — додати його до власного плейліста.\n"
+            "Правий клік — додати пісню/альбом до плейліста.\n"
             "Кнопка з диском — музика з флешки. Файли можна перетягнути у вікно."
         )
         hint.setObjectName("Tiny")
@@ -1674,10 +1674,14 @@ class MainWindow(QMainWindow):
         add_files = QAction("Додати файли до плейліста…", self)
         add_files.setEnabled(self.active_playlist is not None)
         add_files.triggered.connect(self._add_files_to_active_playlist)
+        add_album = QAction("Додати альбом до плейліста…", self)
+        add_album.setEnabled(self.active_playlist is not None)
+        add_album.triggered.connect(self._add_album_to_active_playlist)
         menu.addAction(rename)
         menu.addAction(delete)
         menu.addSeparator()
         menu.addAction(add_files)
+        menu.addAction(add_album)
         menu.addSeparator()
         add_youtube = QAction("Додати плейлист YouTube…", self)
         add_youtube.triggered.connect(self._add_youtube_playlist)
@@ -1757,6 +1761,29 @@ class MainWindow(QMainWindow):
         self._pending_playlist = self.active_playlist
         self._add_files_dialog()
 
+    @staticmethod
+    def _short_text(text, limit=30):
+        text = (text or "").strip()
+        if len(text) <= limit:
+            return text
+        return text[: max(1, limit - 1)].rstrip() + "…"
+
+    def _album_tracks(self, album):
+        album = (album or "").strip().lower()
+        if not album:
+            return []
+        tracks = [
+            track for track in self.tracks
+            if (track.get("album") or "").strip().lower() == album
+        ]
+        tracks.sort(key=lambda t: (
+            (t.get("album") or "").lower(),
+            self._track_number(t),
+            (t.get("title") or "").lower(),
+            (t.get("path") or "").lower(),
+        ))
+        return tracks
+
     def _add_paths_to_playlist(self, name, paths):
         if name not in self.playlists:
             return
@@ -1775,6 +1802,59 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(
                 "Додано у плейліст «%s»: %d" % (name, added)
             )
+
+    def _add_album_to_playlist(self, name, album):
+        tracks = self._album_tracks(album)
+        paths = [t.get("path") for t in tracks if t.get("path")]
+        if not paths:
+            self.statusBar().showMessage("Альбом не знайдено")
+            return
+        self._add_paths_to_playlist(name, paths)
+
+    def _add_album_to_new_playlist(self, album):
+        tracks = self._album_tracks(album)
+        paths = [t.get("path") for t in tracks if t.get("path")]
+        if not paths:
+            self.statusBar().showMessage("Альбом не знайдено")
+            return
+        suggested = (album or "Альбом").strip() or "Альбом"
+        name, ok = QInputDialog.getText(
+            self, "Новий плейліст", "Назва плейліста:", text=suggested
+        )
+        if not ok:
+            return
+        name = self._unique_playlist_name(name)
+        self.playlists[name] = []
+        self._add_paths_to_playlist(name, paths)
+        self.active_yt = None
+        self.active_playlist = name
+        self._save_playlists()
+        self._refresh_playlist_combo()
+        self._rebuild_playlist()
+
+    def _add_album_to_active_playlist(self):
+        if self.active_playlist is None:
+            self.statusBar().showMessage("Спочатку обери або створи плейліст")
+            return
+        albums = sorted({
+            (t.get("album") or "").strip()
+            for t in self.tracks
+            if (t.get("album") or "").strip()
+        }, key=lambda x: x.lower())
+        if not albums:
+            self.statusBar().showMessage("У бібліотеці немає альбомів з тегами")
+            return
+        album, ok = QInputDialog.getItem(
+            self,
+            "Додати альбом",
+            "Обери альбом для плейліста «%s»:" % self.active_playlist,
+            albums,
+            0,
+            False,
+        )
+        if not ok or not album:
+            return
+        self._add_album_to_playlist(self.active_playlist, album)
 
     def _add_track_to_playlist(self, name, track):
         if name not in self.playlists or not isinstance(track, dict):
@@ -1911,6 +1991,20 @@ class MainWindow(QMainWindow):
         add_menu.addSeparator()
         action_new = add_menu.addAction("Новий плейліст…")
         action_new.triggered.connect(lambda: self._add_path_to_new_playlist(path))
+
+        album = (data.get("album") or "").strip()
+        if album:
+            album_menu = menu.addMenu("Додати альбом «%s»" % self._short_text(album, 28))
+            for name in self.playlists:
+                action = album_menu.addAction(name)
+                action.triggered.connect(
+                    lambda _checked=False, n=name, a=album: self._add_album_to_playlist(n, a)
+                )
+            album_menu.addSeparator()
+            action_album_new = album_menu.addAction("Новий плейліст…")
+            action_album_new.triggered.connect(
+                lambda _checked=False, a=album: self._add_album_to_new_playlist(a)
+            )
 
         if self.active_playlist is not None:
             action_from_playlist = QAction("Прибрати з цього плейліста", self)
@@ -2399,6 +2493,13 @@ class MainWindow(QMainWindow):
         self.vinyl.set_show_tonearm(get_value(self.settings, "player/tonearm"))
         self._update_playing_ui()
 
+    def _apply_eq_settings(self):
+        enabled = get_value(self.settings, "player/eq_enabled")
+        gains = get_value(self.settings, "player/eq_gains")
+        if not isinstance(gains, list):
+            gains = [0] * 10
+        self.engine.set_equalizer(gains if enabled else [0] * 10)
+
     def _open_settings(self):
         dialog = SettingsDialog(self, self.settings, self.colors)
         if dialog.exec_() != QDialog.Accepted:
@@ -2414,6 +2515,7 @@ class MainWindow(QMainWindow):
         self.engine.set_speed(get_value(self.settings, "player/speed"))
         self.engine.set_audio_device(get_value(self.settings, "player/audio_device"))
         self.engine.set_normalize(get_value(self.settings, "player/normalize"))
+        self._apply_eq_settings()
 
         new_folder = values.get("library/folder")
         if new_folder and new_folder != previous_folder:

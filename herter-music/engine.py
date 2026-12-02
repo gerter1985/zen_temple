@@ -64,6 +64,8 @@ class MpvEngine(QObject):
         self._req_id = 0
         self._pending = {}
         self._props = {}
+        self._eq_gains = [0.0] * 10
+        self._normalize = False
         self._socket_path = os.path.join(
             tempfile.gettempdir(), "herter-music-%d.sock" % os.getpid()
         )
@@ -322,8 +324,43 @@ class MpvEngine(QObject):
             self._send({"command": ["set_property", "audio-device", device]})
 
     def set_normalize(self, enabled):
-        if enabled:
-            self._send({"command": ["af", "set", "dynaudnorm"]})
+        self._normalize = bool(enabled)
+        self._apply_audio_filters()
+
+    def set_equalizer(self, gains):
+        """Встановлює 10-смуговий еквалайзер. gains: список з 10 значень дБ (-12..12)."""
+        bands = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
+        clean = []
+        for i, freq in enumerate(bands):
+            g = 0.0
+            if i < len(gains):
+                try:
+                    g = float(gains[i])
+                except (TypeError, ValueError):
+                    g = 0.0
+            g = max(-12.0, min(12.0, g))
+            clean.append(g)
+        self._eq_gains = clean
+        self._apply_audio_filters()
+
+    def get_equalizer(self):
+        return list(getattr(self, "_eq_gains", [0.0] * 10))
+
+    def _apply_audio_filters(self):
+        filters = []
+        gains = getattr(self, "_eq_gains", [0.0] * 10)
+        bands = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
+        if any(abs(g) > 0.01 for g in gains):
+            eq_parts = []
+            for freq, g in zip(bands, gains):
+                eq_parts.append(
+                    "equalizer=f=%d:t=o:w=2:g=%.2f" % (freq, g)
+                )
+            filters.append("@eq:lavfi=[%s]" % ",".join(eq_parts))
+        if getattr(self, "_normalize", False):
+            filters.append("@norm:dynaudnorm")
+        if filters:
+            self._send({"command": ["af", "set", ",".join(filters)]})
         else:
             self._send({"command": ["af", "set", ""]})
 

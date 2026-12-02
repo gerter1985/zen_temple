@@ -11,6 +11,7 @@ from PyQt5.QtWidgets import (
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -33,6 +34,18 @@ if os.name == "nt":
 else:
     CONFIG_DIR = os.path.expanduser("~/.config/herter-music")
 
+EQ_BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
+EQ_PRESETS = {
+    "Плоский": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    "Рок": [4, 3, 1, 0, -1, 1, 3, 4, 4, 3],
+    "Поп": [-1, 2, 4, 4, 2, 0, -1, -1, -1, -1],
+    "Джаз": [3, 2, 1, 2, -1, -1, 0, 1, 2, 3],
+    "Класика": [4, 3, 2, 1, -1, -1, 0, 2, 3, 4],
+    "Бас": [6, 5, 4, 2, 0, 0, 0, 0, 0, 0],
+    "Вокал": [-2, -1, 0, 2, 4, 4, 3, 1, 0, -1],
+    "Електроніка": [4, 3, 1, 0, -2, 2, 1, 3, 4, 4],
+}
+
 DEFAULTS = {
     "library/folder": os.path.expanduser("~/Music"),
     "library/auto_scan": True,
@@ -50,6 +63,9 @@ DEFAULTS = {
     "player/audio_device": "",
     "player/repeat": 0,
     "player/shuffle": False,
+    "player/eq_enabled": False,
+    "player/eq_gains": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    "player/eq_preset": "Плоский",
     "state/last_path": "",
     "state/last_position": 0.0,
 }
@@ -267,15 +283,107 @@ class SettingsDialog(QDialog):
         form.addRow("", self.remember_check)
         layout.addWidget(group2)
 
+        eq_group = QGroupBox("Еквалайзер")
+        eq_layout = QVBoxLayout(eq_group)
+        eq_top = QHBoxLayout()
+        self.eq_enabled = QCheckBox("Увімкнути еквалайзер")
+        self.eq_enabled.toggled.connect(self._on_eq_toggled)
+        eq_top.addWidget(self.eq_enabled)
+        eq_top.addStretch(1)
+        eq_top.addWidget(QLabel("Пресет:"))
+        self.eq_preset = QComboBox()
+        self.eq_preset.addItems(list(EQ_PRESETS.keys()) + ["Власний"])
+        self.eq_preset.currentTextChanged.connect(self._on_eq_preset)
+        eq_top.addWidget(self.eq_preset)
+        eq_layout.addLayout(eq_top)
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(6)
+        grid.setVerticalSpacing(4)
+        self.eq_sliders = []
+        self.eq_labels = []
+        for i, freq in enumerate(EQ_BANDS):
+            label = QLabel("%d" % freq if freq < 1000 else "%dk" % (freq // 1000))
+            label.setAlignment(Qt.AlignHCenter)
+            label.setObjectName("Tiny")
+            slider = QSlider(Qt.Vertical)
+            slider.setRange(-12, 12)
+            slider.setValue(0)
+            slider.setTickInterval(6)
+            slider.setMinimumHeight(110)
+            slider.valueChanged.connect(
+                lambda value, idx=i: self._on_eq_slider(idx, value)
+            )
+            value_label = QLabel("0")
+            value_label.setAlignment(Qt.AlignHCenter)
+            value_label.setObjectName("Tiny")
+            value_label.setMinimumWidth(28)
+            grid.addWidget(QLabel("+12", objectName="Tiny"), 0, i, Qt.AlignHCenter)
+            grid.addWidget(slider, 1, i, Qt.AlignHCenter)
+            grid.addWidget(QLabel("-12", objectName="Tiny"), 2, i, Qt.AlignHCenter)
+            grid.addWidget(label, 3, i, Qt.AlignHCenter)
+            grid.addWidget(value_label, 4, i, Qt.AlignHCenter)
+            self.eq_sliders.append(slider)
+            self.eq_labels.append(value_label)
+        eq_layout.addLayout(grid)
+        self.eq_hint = QLabel("Зміни застосовуються після натискання «Зберегти».")
+        self.eq_hint.setObjectName("Tiny")
+        eq_layout.addWidget(self.eq_hint)
+        layout.addWidget(eq_group)
+
         hint = QLabel(
-            "Порада: якщо звук іде не на той пристрій, обери потрібний вихід вище. "
-            "Зміни застосуються після збереження."
+            "Порада: якщо звук іде не на той пристрій, обери потрібний вихід вище."
         )
         hint.setWordWrap(True)
         hint.setObjectName("Tiny")
         layout.addWidget(hint)
         layout.addStretch(1)
         return page
+
+    def _on_eq_toggled(self, enabled):
+        for slider in self.eq_sliders:
+            slider.setEnabled(enabled)
+        self.eq_preset.setEnabled(enabled)
+
+    def _on_eq_slider(self, index, value):
+        if index < len(self.eq_labels):
+            text = "%+d" % value if value else "0"
+            self.eq_labels[index].setText(text)
+        self._sync_eq_preset_name()
+
+    def _set_eq_gains(self, gains):
+        for i, slider in enumerate(self.eq_sliders):
+            g = int(gains[i]) if i < len(gains) else 0
+            slider.blockSignals(True)
+            slider.setValue(max(-12, min(12, g)))
+            slider.blockSignals(False)
+            if i < len(self.eq_labels):
+                self.eq_labels[i].setText("%+d" % g if g else "0")
+
+    def _current_eq_gains(self):
+        return [slider.value() for slider in self.eq_sliders]
+
+    def _sync_eq_preset_name(self):
+        gains = self._current_eq_gains()
+        for name, preset in EQ_PRESETS.items():
+            if list(preset) == gains:
+                index = self.eq_preset.findText(name)
+                if index >= 0 and self.eq_preset.currentIndex() != index:
+                    self.eq_preset.blockSignals(True)
+                    self.eq_preset.setCurrentIndex(index)
+                    self.eq_preset.blockSignals(False)
+                return
+        index = self.eq_preset.findText("Власний")
+        if index >= 0 and self.eq_preset.currentIndex() != index:
+            self.eq_preset.blockSignals(True)
+            self.eq_preset.setCurrentIndex(index)
+            self.eq_preset.blockSignals(False)
+
+    def _on_eq_preset(self, name):
+        preset = EQ_PRESETS.get(name)
+        if preset is None:
+            return
+        self._set_eq_gains(preset)
 
     def _about_page(self):
         page = QWidget()
@@ -342,6 +450,22 @@ class SettingsDialog(QDialog):
         if device_index >= 0:
             self.device_combo.setCurrentIndex(device_index)
 
+        eq_enabled = get_value(self.settings, "player/eq_enabled")
+        gains = get_value(self.settings, "player/eq_gains")
+        if not isinstance(gains, list):
+            gains = [0] * 10
+        self._set_eq_gains(gains)
+        self.eq_enabled.setChecked(bool(eq_enabled))
+        preset = get_value(self.settings, "player/eq_preset")
+        idx = self.eq_preset.findText(preset)
+        if idx >= 0:
+            self.eq_preset.blockSignals(True)
+            self.eq_preset.setCurrentIndex(idx)
+            self.eq_preset.blockSignals(False)
+        else:
+            self._sync_eq_preset_name()
+        self._on_eq_toggled(bool(eq_enabled))
+
     def _choose_folder(self):
         start = self._folder or os.path.expanduser("~")
         folder = QFileDialog.getExistingDirectory(
@@ -372,4 +496,7 @@ class SettingsDialog(QDialog):
             "player/speed": round(self.speed_spin.value(), 2),
             "player/remember": self.remember_check.isChecked(),
             "player/audio_device": self.device_combo.currentData() or "",
+            "player/eq_enabled": self.eq_enabled.isChecked(),
+            "player/eq_gains": self._current_eq_gains(),
+            "player/eq_preset": self.eq_preset.currentText(),
         }
