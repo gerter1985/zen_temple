@@ -212,7 +212,7 @@ class MpvEngine(QObject):
                 return
             if _wait_named_pipe(self._socket_path, 100):
                 try:
-                    sock = open(self._socket_path, "r+b")
+                    sock = open(self._socket_path, "r+b", buffering=0)
                 except OSError as exc:
                     last_error = exc
                     time.sleep(0.05)
@@ -234,10 +234,7 @@ class MpvEngine(QObject):
         with self._lock:
             pending, self._pending_sends = self._pending_sends, []
             for data in pending:
-                try:
-                    sock.write(data)
-                    sock.flush()
-                except OSError:
+                if not self._write_all(sock, data):
                     break
         self._start_reader()
         self._observe_props()
@@ -306,12 +303,24 @@ class MpvEngine(QObject):
                 return
             try:
                 if IS_WINDOWS:
-                    self._sock.write(data)
-                    self._sock.flush()
+                    self._write_all(self._sock, data)
                 else:
                     self._sock.sendall(data)
             except OSError:
                 pass
+
+    @staticmethod
+    def _write_all(sock, data):
+        view = memoryview(data)
+        while view:
+            try:
+                written = sock.write(view)
+            except OSError:
+                return False
+            if not written:
+                return False
+            view = view[written:]
+        return True
 
     def _observe(self, name):
         self._req_id += 1
@@ -326,7 +335,14 @@ class MpvEngine(QObject):
         self._send({"command": command, "request_id": rid})
 
     def _read_loop(self):
-        reader = self._sock if IS_WINDOWS else self._sock.makefile("rb")
+        if IS_WINDOWS:
+            self._read_loop_raw()
+        else:
+            self._read_loop_buffered()
+        self._running = False
+
+    def _read_loop_buffered(self):
+        reader = self._sock.makefile("rb")
         while self._running:
             try:
                 line = reader.readline()
@@ -334,20 +350,37 @@ class MpvEngine(QObject):
                 break
             if not line:
                 break
+            self._handle_line(line)
+
+    def _read_loop_raw(self):
+        reader = self._sock
+        buffer = b""
+        while self._running:
             try:
-                message = json.loads(line.decode("utf-8", "replace"))
-            except ValueError:
-                continue
-            if "request_id" in message:
-                callback = self._pending.pop(message.get("request_id"), None)
-                if callback is not None:
-                    try:
-                        callback(message.get("error", ""), message.get("data"))
-                    except Exception:
-                        pass
-            elif "event" in message:
-                self._handle_event(message)
-        self._running = False
+                chunk = reader.read(65536)
+            except (OSError, ValueError):
+                break
+            if not chunk:
+                break
+            buffer += chunk
+            while b"\n" in buffer:
+                line, buffer = buffer.split(b"\n", 1)
+                self._handle_line(line)
+
+    def _handle_line(self, line):
+        try:
+            message = json.loads(line.decode("utf-8", "replace"))
+        except ValueError:
+            return
+        if "request_id" in message:
+            callback = self._pending.pop(message.get("request_id"), None)
+            if callback is not None:
+                try:
+                    callback(message.get("error", ""), message.get("data"))
+                except Exception:
+                    pass
+        elif "event" in message:
+            self._handle_event(message)
 
     def _handle_event(self, message):
         event = message.get("event")
