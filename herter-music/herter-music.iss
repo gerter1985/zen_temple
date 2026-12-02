@@ -2,7 +2,7 @@
 ; Build the app folder first with build_windows.bat, then compile this script.
 
 #define AppName "Herter Music"
-#define AppVersion "1.4.0"
+#define AppVersion "1.5.1"
 #define AppPublisher "Herter OS"
 #define AppExe "Herter Music.exe"
 

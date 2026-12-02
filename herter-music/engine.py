@@ -17,6 +17,7 @@ import time
 from PyQt5.QtCore import QObject, QTimer, pyqtSignal
 
 IS_WINDOWS = os.name == "nt"
+_CREATE_NO_WINDOW = 0x08000000 if IS_WINDOWS else 0
 
 
 def find_mpv():
@@ -99,6 +100,7 @@ class MpvEngine(QObject):
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 stdin=subprocess.DEVNULL,
+                creationflags=_CREATE_NO_WINDOW,
             )
         except FileNotFoundError:
             if IS_WINDOWS:

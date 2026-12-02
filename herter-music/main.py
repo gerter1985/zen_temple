@@ -6,6 +6,8 @@ import os
 import random
 import subprocess
 import sys
+import time
+import traceback
 
 from PyQt5.QtCore import QEvent, QSize, Qt, QTimer
 from PyQt5.QtGui import QColor, QFont, QFontDatabase, QIcon, QImage, QPixmap
@@ -1768,13 +1770,26 @@ class MainWindow(QMainWindow):
             return text
         return text[: max(1, limit - 1)].rstrip() + "…"
 
-    def _album_tracks(self, album):
+    @staticmethod
+    def _album_label(artist, album):
+        artist = (artist or "").strip()
+        album = (album or "").strip() or "Без альбому"
+        if artist:
+            return "%s — %s" % (album, artist)
+        return album
+
+    def _album_tracks(self, album, artist=None):
         album = (album or "").strip().lower()
+        artist = (artist or "").strip().lower()
         if not album:
             return []
         tracks = [
             track for track in self.tracks
             if (track.get("album") or "").strip().lower() == album
+            and (
+                not artist
+                or (track.get("artist") or "").strip().lower() == artist
+            )
         ]
         tracks.sort(key=lambda t: (
             (t.get("album") or "").lower(),
@@ -1803,16 +1818,16 @@ class MainWindow(QMainWindow):
                 "Додано у плейліст «%s»: %d" % (name, added)
             )
 
-    def _add_album_to_playlist(self, name, album):
-        tracks = self._album_tracks(album)
+    def _add_album_to_playlist(self, name, album, artist=None):
+        tracks = self._album_tracks(album, artist)
         paths = [t.get("path") for t in tracks if t.get("path")]
         if not paths:
             self.statusBar().showMessage("Альбом не знайдено")
             return
         self._add_paths_to_playlist(name, paths)
 
-    def _add_album_to_new_playlist(self, album):
-        tracks = self._album_tracks(album)
+    def _add_album_to_new_playlist(self, album, artist=None):
+        tracks = self._album_tracks(album, artist)
         paths = [t.get("path") for t in tracks if t.get("path")]
         if not paths:
             self.statusBar().showMessage("Альбом не знайдено")
@@ -1836,25 +1851,36 @@ class MainWindow(QMainWindow):
         if self.active_playlist is None:
             self.statusBar().showMessage("Спочатку обери або створи плейліст")
             return
-        albums = sorted({
-            (t.get("album") or "").strip()
-            for t in self.tracks
-            if (t.get("album") or "").strip()
-        }, key=lambda x: x.lower())
-        if not albums:
+        entries = {}
+        for track in self.tracks:
+            album = (track.get("album") or "").strip()
+            if not album:
+                continue
+            artist = (track.get("artist") or "").strip()
+            key = (artist.lower(), album.lower())
+            if key in entries:
+                continue
+            entries[key] = (album, artist)
+        if not entries:
             self.statusBar().showMessage("У бібліотеці немає альбомів з тегами")
             return
-        album, ok = QInputDialog.getItem(
+        albums = sorted(
+            entries.values(), key=lambda item: (item[1].lower(), item[0].lower())
+        )
+        labels = [self._album_label(artist, album) for album, artist in albums]
+        label, ok = QInputDialog.getItem(
             self,
             "Додати альбом",
             "Обери альбом для плейліста «%s»:" % self.active_playlist,
-            albums,
+            labels,
             0,
             False,
         )
-        if not ok or not album:
+        if not ok or not label:
             return
-        self._add_album_to_playlist(self.active_playlist, album)
+        index = labels.index(label)
+        album, artist = albums[index]
+        self._add_album_to_playlist(self.active_playlist, album, artist)
 
     def _add_track_to_playlist(self, name, track):
         if name not in self.playlists or not isinstance(track, dict):
@@ -1993,17 +2019,25 @@ class MainWindow(QMainWindow):
         action_new.triggered.connect(lambda: self._add_path_to_new_playlist(path))
 
         album = (data.get("album") or "").strip()
+        artist = (data.get("artist") or "").strip()
         if album:
-            album_menu = menu.addMenu("Додати альбом «%s»" % self._short_text(album, 28))
+            album_label = self._album_label(artist, album)
+            album_menu = menu.addMenu(
+                "Додати альбом «%s»" % self._short_text(album_label, 34)
+            )
             for name in self.playlists:
                 action = album_menu.addAction(name)
                 action.triggered.connect(
-                    lambda _checked=False, n=name, a=album: self._add_album_to_playlist(n, a)
+                    lambda _checked=False, n=name, a=album, ar=artist: (
+                        self._add_album_to_playlist(n, a, ar)
+                    )
                 )
             album_menu.addSeparator()
             action_album_new = album_menu.addAction("Новий плейліст…")
             action_album_new.triggered.connect(
-                lambda _checked=False, a=album: self._add_album_to_new_playlist(a)
+                lambda _checked=False, a=album, ar=artist: (
+                    self._add_album_to_new_playlist(a, ar)
+                )
             )
 
         if self.active_playlist is not None:
@@ -2631,6 +2665,27 @@ class MainWindow(QMainWindow):
         event.accept()
 
 
+def _error_log_path():
+    return os.path.join(CONFIG_DIR, "errors.log")
+
+
+def _log_error(text):
+    try:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        with open(_error_log_path(), "a", encoding="utf-8") as handle:
+            handle.write(time.strftime("[%Y-%m-%d %H:%M:%S]\n"))
+            handle.write(text)
+            if not text.endswith("\n"):
+                handle.write("\n")
+    except Exception:
+        pass
+
+
+def _exception_hook(exc_type, exc_value, exc_tb):
+    _log_error("".join(traceback.format_exception(exc_type, exc_value, exc_tb)))
+    sys.__excepthook__(exc_type, exc_value, exc_tb)
+
+
 def main():
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
@@ -2638,6 +2693,7 @@ def main():
     application.setApplicationName("Herter Music")
     application.setApplicationDisplayName("Herter Music")
     application.setOrganizationName("Herter")
+    sys.excepthook = _exception_hook
 
     families = QFontDatabase().families()
     for candidate in ("Noto Sans", "Ubuntu", "DejaVu Sans"):
@@ -2647,11 +2703,26 @@ def main():
             application.setFont(font)
             break
 
-    initial_paths = [argument for argument in sys.argv[1:] if os.path.exists(argument)]
-    window = MainWindow(initial_paths=initial_paths)
-    application.setWindowIcon(window.windowIcon())
-    window.show()
-    sys.exit(application.exec_())
+    try:
+        initial_paths = [
+            argument for argument in sys.argv[1:] if os.path.exists(argument)
+        ]
+        window = MainWindow(initial_paths=initial_paths)
+        application.setWindowIcon(window.windowIcon())
+        window.show()
+        sys.exit(application.exec_())
+    except SystemExit:
+        raise
+    except Exception:
+        details = traceback.format_exc()
+        _log_error(details)
+        QMessageBox.critical(
+            None,
+            "Herter Music",
+            "Не вдалося запустити застосунок.\n\n%s\n\nДеталі записано у файл:\n%s"
+            % (details[-1200:], _error_log_path()),
+        )
+        sys.exit(1)
 
 
 if __name__ == "__main__":
