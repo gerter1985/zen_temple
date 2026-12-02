@@ -1,5 +1,8 @@
 name: Herter Music Windows build
 
+permissions:
+  contents: write
+
 on:
   push:
     branches:
