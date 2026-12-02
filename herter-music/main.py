@@ -6,6 +6,7 @@ import os
 import random
 import subprocess
 import sys
+import threading
 import time
 import traceback
 
@@ -83,10 +84,55 @@ PLAYLISTS_PATH = os.path.join(CONFIG_DIR, "playlists.json")
 YOUTUBE_PATH = os.path.join(CONFIG_DIR, "youtube.json")
 COVERS_DIR = os.path.join(CONFIG_DIR, "covers")
 
+_STARTUP_STAGE = "init"
+_GUI_BEAT = time.time()
+
+
+def _startup_log(text):
+    global _STARTUP_STAGE
+    _STARTUP_STAGE = text
+    try:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        with open(
+            os.path.join(CONFIG_DIR, "startup.log"), "a", encoding="utf-8"
+        ) as handle:
+            handle.write("%s %s\n" % (time.strftime("[%Y-%m-%d %H:%M:%S]"), text))
+    except OSError:
+        pass
+
+
+def _install_watchdog(application):
+    global _GUI_BEAT
+
+    def beat():
+        global _GUI_BEAT
+        _GUI_BEAT = time.time()
+
+    timer = QTimer(application)
+    timer.setInterval(1000)
+    timer.timeout.connect(beat)
+    timer.start()
+    application._herter_watchdog = timer
+
+    def run():
+        last_report = 0.0
+        while True:
+            time.sleep(2.0)
+            blocked = time.time() - _GUI_BEAT
+            if blocked > 5.0 and time.time() - last_report > 8.0:
+                last_report = time.time()
+                _startup_log(
+                    "GUI thread blocked %.1f s (last stage: %s)"
+                    % (blocked, _STARTUP_STAGE)
+                )
+
+    threading.Thread(target=run, daemon=True).start()
+
 
 class MainWindow(QMainWindow):
     def __init__(self, initial_paths=None):
         super().__init__()
+        _startup_log("MainWindow: init")
         self.initial_paths = list(initial_paths or [])
         self.settings = get_settings()
         self.colors = theme_colors(
@@ -127,6 +173,16 @@ class MainWindow(QMainWindow):
         self._cover_cache = {}
         self._scan_task = None
         self._scan_merge = False
+        self._populate_token = 0
+        self._populate_rows = []
+        self._populate_pos = 0
+        self._cache_lock = threading.Lock()
+        self._cache_pending = None
+        self._cache_running = False
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(180)
+        self._search_timer.timeout.connect(self._rebuild_playlist)
         self._closing = False
         self._engine_error_shown = False
         self._restored = False
@@ -151,9 +207,11 @@ class MainWindow(QMainWindow):
         if geometry:
             self.restoreGeometry(geometry)
 
+        _startup_log("MainWindow: build ui")
         self._build_ui()
         self._apply_theme()
 
+        _startup_log("MainWindow: create engine")
         self.engine = MpvEngine()
         self._bind_engine()
         QTimer.singleShot(0, self._start_engine)
@@ -163,8 +221,10 @@ class MainWindow(QMainWindow):
 
         QTimer.singleShot(80, self._startup_library)
         QTimer.singleShot(400, self._setup_tray)
+        _startup_log("MainWindow: ready")
 
     def _start_engine(self):
+        _startup_log("engine: start")
         started = self.engine.start()
         if not started:
             self.statusBar().showMessage("mpv не запущено")
@@ -176,18 +236,24 @@ class MainWindow(QMainWindow):
         device = get_value(self.settings, "player/audio_device")
         if device:
             self.engine.set_audio_device(device)
+        _startup_log("engine: started")
 
     # ---------------------------------------------------------------- assets
     def _load_app_icon(self):
-        path = os.path.join(BASE_DIR, "assets", "icon.svg")
-        if os.path.exists(path):
-            icon = QIcon(path)
-            if not icon.isNull():
-                return icon
+        for name in ("icon.png", "icon.ico", "icon.svg"):
+            path = os.path.join(BASE_DIR, "assets", name)
+            if os.path.exists(path):
+                icon = QIcon(path)
+                if not icon.isNull():
+                    return icon
         return music_note_icon(self.colors["accent"], 64)
 
     def _startup_library(self):
+        _startup_log("library: start")
         loaded = self._load_cache()
+        _startup_log(
+            "library: cache loaded=%s tracks=%d" % (loaded, len(self.tracks))
+        )
         if loaded:
             self._restore_last()
             self.statusBar().showMessage(
@@ -196,10 +262,12 @@ class MainWindow(QMainWindow):
         if self.initial_paths:
             files = files_from_paths(self.initial_paths)
             if files:
+                _startup_log("library: initial files=%d" % len(files))
                 self._start_scan(files=files, merge=True)
                 return
         if get_value(self.settings, "library/auto_scan"):
             folders = self._library_folders(include_new_removable=True)
+            _startup_log("library: folders=%s" % (folders,))
             if folders:
                 for _label, path in removable_roots():
                     if path in folders:
@@ -218,9 +286,12 @@ class MainWindow(QMainWindow):
             )
         else:
             self._restore_last()
+        _startup_log("library: ready tracks=%d" % len(self.tracks))
 
     def _setup_tray(self):
+        _startup_log("tray: start")
         if not QSystemTrayIcon.isSystemTrayAvailable():
+            _startup_log("tray: not available")
             return
         self.tray = QSystemTrayIcon(self.windowIcon(), self)
         self.tray.setToolTip("Herter Music")
@@ -244,6 +315,7 @@ class MainWindow(QMainWindow):
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(self._tray_activated)
         self.tray.show()
+        _startup_log("tray: ready")
 
     def _tray_activated(self, reason):
         if reason in (QSystemTrayIcon.DoubleClick, QSystemTrayIcon.Trigger):
@@ -352,7 +424,7 @@ class MainWindow(QMainWindow):
         self.search.setPlaceholderText("Пошук: назва, виконавець, альбом…")
         self.search.setClearButtonEnabled(True)
         self.search.setFixedWidth(320)
-        self.search.textChanged.connect(self._rebuild_playlist)
+        self.search.textChanged.connect(self._search_changed)
         header.addWidget(self.search)
 
         self.btn_settings = QToolButton()
@@ -675,8 +747,10 @@ class MainWindow(QMainWindow):
         self.engine.fileLoaded.connect(self._on_file_loaded)
         self.engine.endFile.connect(self._on_end_file)
         self.engine.errorOccurred.connect(self._on_engine_error)
+        self.engine.connected.connect(lambda: _startup_log("engine: connected"))
 
     def _on_engine_error(self, message):
+        _startup_log("engine: error %s" % message)
         self.statusBar().showMessage(message)
         if not self._engine_error_shown:
             self._engine_error_shown = True
@@ -1194,6 +1268,9 @@ class MainWindow(QMainWindow):
             task.deleteLater()
 
     # --------------------------------------------------------- play list ops
+    def _search_changed(self, _text):
+        self._search_timer.start()
+
     def _rebuild_playlist(self):
         text = self.search.text().strip().lower()
         if self.active_yt is not None:
@@ -1249,15 +1326,6 @@ class MainWindow(QMainWindow):
             else:
                 rows.sort(key=lambda row: (row[1].get("path") or "").lower())
 
-        self.playlist.blockSignals(True)
-        self.playlist.clear()
-        for _index, track in rows:
-            item = QListWidgetItem()
-            item.setData(Qt.UserRole, track)
-            item.setSizeHint(QSize(0, 58))
-            self.playlist.addItem(item)
-        self.playlist.blockSignals(False)
-
         self.view = [track for _index, track in rows]
         self.view_path_to_index = {
             track["path"]: index for index, track in enumerate(self.view)
@@ -1267,11 +1335,8 @@ class MainWindow(QMainWindow):
             view_index = self.view_path_to_index.get(self.current_path)
             self.current_index = view_index if view_index is not None else -1
 
-        self.delegate.playing_path = self.current_path
-        self.playlist.viewport().update()
-        if self.current_path:
-            self._select_path_in_list(self.current_path)
         self._update_count(len(rows))
+        self._start_populate(rows)
 
     def _rebuild_youtube_playlist(self, text):
         playlist = self.yt_playlists.get(self.active_yt) or {}
@@ -1287,15 +1352,6 @@ class MainWindow(QMainWindow):
                     filtered.append(track)
             rows = filtered
 
-        self.playlist.blockSignals(True)
-        self.playlist.clear()
-        for track in rows:
-            item = QListWidgetItem()
-            item.setData(Qt.UserRole, track)
-            item.setSizeHint(QSize(0, 58))
-            self.playlist.addItem(item)
-        self.playlist.blockSignals(False)
-
         self.view = rows
         self.view_path_to_index = {
             track["path"]: index for index, track in enumerate(rows)
@@ -1305,11 +1361,48 @@ class MainWindow(QMainWindow):
             view_index = self.view_path_to_index.get(self.current_path)
             self.current_index = view_index if view_index is not None else -1
 
+        self._update_count(len(rows))
+        self._start_populate([(index, track) for index, track in enumerate(rows)])
+
+    def _start_populate(self, rows):
+        self._populate_token += 1
+        token = self._populate_token
+        self._populate_rows = rows
+        self._populate_pos = 0
+        self.playlist.setUpdatesEnabled(True)
+        self.playlist.blockSignals(True)
+        self.playlist.clear()
+        self.playlist.blockSignals(False)
         self.delegate.playing_path = self.current_path
+        self.playlist.viewport().update()
+        self.playlist.setUpdatesEnabled(False)
+        if len(rows) > 2000:
+            _startup_log("playlist: populate %d rows" % len(rows))
+        self._populate_chunk(token)
+
+    def _populate_chunk(self, token):
+        if token != self._populate_token:
+            return
+        rows = self._populate_rows
+        end = min(self._populate_pos + 400, len(rows))
+        self.playlist.blockSignals(True)
+        for _index, track in rows[self._populate_pos:end]:
+            item = QListWidgetItem()
+            item.setData(Qt.UserRole, track)
+            item.setSizeHint(QSize(0, 58))
+            self.playlist.addItem(item)
+        self.playlist.blockSignals(False)
+        self._populate_pos = end
+        if end < len(rows):
+            QTimer.singleShot(0, lambda: self._populate_chunk(token))
+            return
+        self.playlist.setUpdatesEnabled(True)
+        self._populate_rows = []
         self.playlist.viewport().update()
         if self.current_path:
             self._select_path_in_list(self.current_path)
-        self._update_count(len(rows))
+        if len(rows) > 2000:
+            _startup_log("playlist: populated %d rows" % len(rows))
 
     @staticmethod
     def _track_number(track):
@@ -1510,7 +1603,7 @@ class MainWindow(QMainWindow):
             self.active_yt = None
             self.active_playlist = data
         self._rebuild_playlist()
-        self._update_count(self.playlist.count())
+        self._update_count(len(self.view))
 
     def _unique_playlist_name(self, base):
         name = (base or "").strip() or "Новий плейліст"
@@ -2199,7 +2292,7 @@ class MainWindow(QMainWindow):
             self.playing = False
             self._reset_now_playing()
         self._rebuild_playlist()
-        self._update_count(self.playlist.count())
+        self._update_count(len(self.view))
 
     def _library_folders(self, include_new_removable=False):
         folders = []
@@ -2279,6 +2372,15 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage("Папку не знайдено: %s" % folder)
                 return
         self._scan_merge = merge
+        _startup_log(
+            "scan: start folder=%s files=%s folders=%s merge=%s"
+            % (
+                folder,
+                len(files) if files is not None else None,
+                len(folders) if folders is not None else None,
+                merge,
+            )
+        )
         self._scan_task = ScanTask(
             folder=folder, files=files, folders=folders, parent=self
         )
@@ -2295,6 +2397,7 @@ class MainWindow(QMainWindow):
         )
 
     def _on_scan_done(self, tracks):
+        _startup_log("scan: done tracks=%d" % len(tracks))
         self.btn_rescan.setEnabled(True)
         added = []
         if self._scan_merge:
@@ -2319,8 +2422,10 @@ class MainWindow(QMainWindow):
             )
         if not self._restored:
             self._restore_last()
+        _startup_log("scan: applied tracks=%d" % len(self.tracks))
 
     def _on_scan_failed(self, message):
+        _startup_log("scan: failed %s" % message)
         self.btn_rescan.setEnabled(True)
         self.statusBar().showMessage("Помилка сканування: %s" % message)
 
@@ -2392,19 +2497,36 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------------------- cache
     def _save_cache(self):
-        try:
-            os.makedirs(CONFIG_DIR, exist_ok=True)
-            payload = {
-                "folder": get_value(self.settings, "library/folder"),
-                "tracks": self.tracks,
-                "scanned_roots": sorted(self.scanned_roots),
-            }
-            temporary = CACHE_PATH + ".tmp"
-            with open(temporary, "w", encoding="utf-8") as handle:
-                json.dump(payload, handle, ensure_ascii=False)
-            os.replace(temporary, CACHE_PATH)
-        except OSError:
-            pass
+        payload = {
+            "folder": get_value(self.settings, "library/folder"),
+            "tracks": list(self.tracks),
+            "scanned_roots": sorted(self.scanned_roots),
+        }
+        with self._cache_lock:
+            self._cache_pending = payload
+            if self._cache_running:
+                return
+            self._cache_running = True
+        _startup_log("cache: save scheduled tracks=%d" % len(payload["tracks"]))
+        threading.Thread(target=self._cache_worker, daemon=True).start()
+
+    def _cache_worker(self):
+        while True:
+            with self._cache_lock:
+                payload = self._cache_pending
+                self._cache_pending = None
+                if payload is None:
+                    self._cache_running = False
+                    return
+            try:
+                os.makedirs(CONFIG_DIR, exist_ok=True)
+                temporary = CACHE_PATH + ".tmp"
+                with open(temporary, "w", encoding="utf-8") as handle:
+                    json.dump(payload, handle, ensure_ascii=False)
+                os.replace(temporary, CACHE_PATH)
+                _startup_log("cache: saved tracks=%d" % len(payload["tracks"]))
+            except OSError:
+                pass
 
     def _load_cache(self):
         if not os.path.exists(CACHE_PATH):
@@ -2692,6 +2814,13 @@ def _exception_hook(exc_type, exc_value, exc_tb):
 
 
 def main():
+    try:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        with open(os.path.join(CONFIG_DIR, "startup.log"), "w", encoding="utf-8"):
+            pass
+    except OSError:
+        pass
+    _startup_log("main: start")
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
     application = QApplication(sys.argv)
@@ -2699,8 +2828,11 @@ def main():
     application.setApplicationDisplayName("Herter Music")
     application.setOrganizationName("Herter")
     sys.excepthook = _exception_hook
+    _install_watchdog(application)
+    _startup_log("main: application created")
 
     families = QFontDatabase().families()
+    _startup_log("main: fonts=%d" % len(families))
     for candidate in ("Noto Sans", "Ubuntu", "DejaVu Sans"):
         if candidate in families:
             font = QFont(candidate)
@@ -2714,13 +2846,16 @@ def main():
         ]
         window = MainWindow(initial_paths=initial_paths)
         application.setWindowIcon(window.windowIcon())
+        _startup_log("main: showing window")
         window.show()
+        _startup_log("main: event loop")
         sys.exit(application.exec_())
     except SystemExit:
         raise
     except Exception:
         details = traceback.format_exc()
         _log_error(details)
+        _startup_log("main: fatal error")
         QMessageBox.critical(
             None,
             "Herter Music",
