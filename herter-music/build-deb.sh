@@ -3,7 +3,7 @@ set -e
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP="herter-music"
-VERSION="1.5.1"
+VERSION="1.5.2"
 ARCH="all"
 PKG="${APP}_${VERSION}_${ARCH}"
 OUT_DIR="${1:-$DIR/dist}"

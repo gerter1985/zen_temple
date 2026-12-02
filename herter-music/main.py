@@ -156,21 +156,26 @@ class MainWindow(QMainWindow):
 
         self.engine = MpvEngine()
         self._bind_engine()
-        started = self.engine.start()
-        if started:
-            self.engine.set_volume(get_value(self.settings, "player/volume"))
-            self.engine.set_speed(get_value(self.settings, "player/speed"))
-            self.engine.set_normalize(get_value(self.settings, "player/normalize"))
-            self._apply_eq_settings()
-            device = get_value(self.settings, "player/audio_device")
-            if device:
-                self.engine.set_audio_device(device)
+        QTimer.singleShot(0, self._start_engine)
 
         self._apply_visual_settings()
         self._update_toggle_icons()
 
         QTimer.singleShot(80, self._startup_library)
         QTimer.singleShot(400, self._setup_tray)
+
+    def _start_engine(self):
+        started = self.engine.start()
+        if not started:
+            self.statusBar().showMessage("mpv не запущено")
+            return
+        self.engine.set_volume(get_value(self.settings, "player/volume"))
+        self.engine.set_speed(get_value(self.settings, "player/speed"))
+        self.engine.set_normalize(get_value(self.settings, "player/normalize"))
+        self._apply_eq_settings()
+        device = get_value(self.settings, "player/audio_device")
+        if device:
+            self.engine.set_audio_device(device)
 
     # ---------------------------------------------------------------- assets
     def _load_app_icon(self):

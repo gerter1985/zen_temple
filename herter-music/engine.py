@@ -20,6 +20,30 @@ IS_WINDOWS = os.name == "nt"
 _CREATE_NO_WINDOW = 0x08000000 if IS_WINDOWS else 0
 
 
+def _config_dir():
+    if IS_WINDOWS:
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+        return os.path.join(base, "Herter Music")
+    return os.path.expanduser("~/.config/herter-music")
+
+
+def _wait_named_pipe(path, timeout_ms):
+    """Чекає, доки іменований канал Windows стане доступним для підключення."""
+    if not IS_WINDOWS:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        func = kernel32.WaitNamedPipeW
+        func.argtypes = [wintypes.LPCWSTR, wintypes.DWORD]
+        func.restype = wintypes.BOOL
+        return bool(func(path, int(timeout_ms)))
+    except Exception:
+        return False
+
+
 def find_mpv():
     """Знаходить виконуваний файл mpv (системний або вбудований поруч з програмою)."""
     name = "mpv.exe" if IS_WINDOWS else "mpv"
@@ -53,6 +77,7 @@ class MpvEngine(QObject):
     endFile = pyqtSignal(str)
     errorOccurred = pyqtSignal(str)
     idleChanged = pyqtSignal(bool)
+    connected = pyqtSignal()
 
     def __init__(self, extra_args=None, parent=None):
         super().__init__(parent)
@@ -60,6 +85,9 @@ class MpvEngine(QObject):
         self._proc = None
         self._sock = None
         self._reader = None
+        self._log_handle = None
+        self._connect_thread = None
+        self._pending_sends = []
         self._running = False
         self._lock = threading.Lock()
         self._req_id = 0
@@ -75,10 +103,13 @@ class MpvEngine(QObject):
         self._poll = QTimer(self)
         self._poll.setInterval(200)
         self._poll.timeout.connect(self._poll_position)
+        self.connected.connect(self._on_connected)
 
     # ------------------------------------------------------------------ life
     def start(self):
         self._remove_stale_socket()
+        self._open_log()
+        self._log("Запуск mpv: %s" % find_mpv())
         args = [
             find_mpv(),
             "--idle=yes",
@@ -98,7 +129,7 @@ class MpvEngine(QObject):
             self._proc = subprocess.Popen(
                 args,
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stderr=self._log_handle or subprocess.DEVNULL,
                 stdin=subprocess.DEVNULL,
                 creationflags=_CREATE_NO_WINDOW,
             )
@@ -113,44 +144,109 @@ class MpvEngine(QObject):
             self.errorOccurred.emit(message)
             return False
 
-        deadline = time.time() + 8.0
-        if IS_WINDOWS:
-            sock = None
-            while time.time() < deadline:
-                try:
-                    sock = open(self._socket_path, "r+b")
-                    break
-                except OSError:
-                    if self._proc.poll() is not None:
-                        self.errorOccurred.emit("mpv завершився одразу після запуску.")
-                        return False
-                    time.sleep(0.05)
-            if sock is None:
-                self.errorOccurred.emit("Не вдалося під'єднатися до mpv.")
-                return False
-        else:
-            while time.time() < deadline:
-                if os.path.exists(self._socket_path):
-                    break
-                if self._proc.poll() is not None:
-                    self.errorOccurred.emit("mpv завершився одразу після запуску.")
-                    return False
-                time.sleep(0.05)
+        self._log("mpv pid=%s, IPC: %s" % (self._proc.pid, self._socket_path))
 
-            try:
-                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                sock.settimeout(5.0)
-                sock.connect(self._socket_path)
-                sock.settimeout(None)
-            except OSError as exc:
-                self.errorOccurred.emit("Не вдалося під'єднатися до mpv: %s" % exc)
+        if IS_WINDOWS:
+            self._running = True
+            self._poll.start()
+            self._connect_thread = threading.Thread(
+                target=self._connect_windows, daemon=True
+            )
+            self._connect_thread.start()
+            return True
+
+        deadline = time.time() + 8.0
+        while time.time() < deadline:
+            if os.path.exists(self._socket_path):
+                break
+            if self._proc.poll() is not None:
+                self.errorOccurred.emit("mpv завершився одразу після запуску.")
                 return False
+            time.sleep(0.05)
+
+        try:
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            sock.settimeout(5.0)
+            sock.connect(self._socket_path)
+            sock.settimeout(None)
+        except OSError as exc:
+            self.errorOccurred.emit("Не вдалося під'єднатися до mpv: %s" % exc)
+            return False
 
         self._sock = sock
         self._running = True
+        self._start_reader()
+        self._observe_props()
+        self._poll.start()
+        return True
+
+    def _open_log(self):
+        try:
+            os.makedirs(_config_dir(), exist_ok=True)
+            self._log_handle = open(os.path.join(_config_dir(), "mpv.log"), "wb")
+        except OSError:
+            self._log_handle = None
+
+    def _log(self, text):
+        handle = self._log_handle
+        if handle is None:
+            return
+        try:
+            handle.write(
+                (time.strftime("[%Y-%m-%d %H:%M:%S] ") + text + "\n").encode("utf-8")
+            )
+            handle.flush()
+        except OSError:
+            pass
+
+    def _connect_windows(self):
+        deadline = time.time() + 8.0
+        last_error = None
+        self._log("Очікую IPC-канал mpv...")
+        while self._running and time.time() < deadline:
+            proc = self._proc
+            if proc is not None and proc.poll() is not None:
+                self._running = False
+                self._log("mpv завершився, код %s" % proc.returncode)
+                self.errorOccurred.emit("mpv завершився одразу після запуску.")
+                return
+            if _wait_named_pipe(self._socket_path, 100):
+                try:
+                    sock = open(self._socket_path, "r+b")
+                except OSError as exc:
+                    last_error = exc
+                    time.sleep(0.05)
+                    continue
+                self._sock = sock
+                self._log("Підключено до IPC mpv.")
+                self.connected.emit()
+                return
+            time.sleep(0.05)
+        if self._running:
+            self._running = False
+            self._log("Не вдалося підключитися до mpv: %s" % last_error)
+            self.errorOccurred.emit("Не вдалося під'єднатися до mpv.")
+
+    def _on_connected(self):
+        sock = self._sock
+        if sock is None or not self._running:
+            return
+        with self._lock:
+            pending, self._pending_sends = self._pending_sends, []
+            for data in pending:
+                try:
+                    sock.write(data)
+                    sock.flush()
+                except OSError:
+                    break
+        self._start_reader()
+        self._observe_props()
+
+    def _start_reader(self):
         self._reader = threading.Thread(target=self._read_loop, daemon=True)
         self._reader.start()
 
+    def _observe_props(self):
         for name in (
             "pause",
             "volume",
@@ -162,14 +258,13 @@ class MpvEngine(QObject):
             "idle-active",
         ):
             self._observe(name)
-        self._poll.start()
-        return True
 
     def shutdown(self):
         self._running = False
         self._poll.stop()
         self._send({"command": ["quit"]})
         time.sleep(0.05)
+        self._pending_sends.clear()
         if self._sock is not None:
             try:
                 self._sock.close()
@@ -183,6 +278,12 @@ class MpvEngine(QObject):
             except Exception:
                 pass
             self._proc = None
+        if self._log_handle is not None:
+            try:
+                self._log_handle.close()
+            except OSError:
+                pass
+            self._log_handle = None
         self._remove_stale_socket()
 
     # --------------------------------------------------------------- helpers
@@ -196,10 +297,13 @@ class MpvEngine(QObject):
             pass
 
     def _send(self, payload):
-        if self._sock is None or not self._running:
+        if not self._running:
             return
         data = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
         with self._lock:
+            if self._sock is None:
+                self._pending_sends.append(data)
+                return
             try:
                 if IS_WINDOWS:
                     self._sock.write(data)
