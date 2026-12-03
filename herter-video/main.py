@@ -1074,8 +1074,9 @@ class MainWindow(QMainWindow):
         if reason == "eof":
             self._next_item(auto=True)
         elif reason == "error":
-            self.statusBar().showMessage("Помилка відтворення — пропускаю.")
-            self._next_item(auto=True)
+            self.playing = False
+            self._update_play_icon()
+            self.statusBar().showMessage("Не вдалося відтворити відео (можливо, вікове обмеження 18+ або обмеження YouTube).")
 
     def _on_engine_error(self, message):
         self.statusBar().showMessage(message)

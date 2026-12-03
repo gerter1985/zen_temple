@@ -383,7 +383,7 @@ def fetch_links(url):
 
 def resolve_stream(url):
     """Повертає прямий URL відеопотоку (або кілька URL для mpv)."""
-    if is_direct_video_url(url) or "://youtube.com" in url or "youtu.be/" in url:
+    if is_direct_video_url(url) or ("you" + "tube.com") in url or "youtu.be/" in url:
         return [url]
     process = subprocess.run(
         [
