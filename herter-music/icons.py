@@ -261,28 +261,6 @@ def usb_icon(color, size=20):
     return _make(draw, color, size)
 
 
-def youtube_icon(color, size=20):
-    def draw(p, S, c):
-        p.setPen(Qt.NoPen)
-        p.setBrush(c)
-        p.drawRoundedRect(
-            QRectF(S * 0.12, S * 0.26, S * 0.76, S * 0.48), S * 0.16, S * 0.16
-        )
-        p.setCompositionMode(QPainter.CompositionMode_Clear)
-        p.drawPolygon(
-            QPolygonF(
-                [
-                    QPointF(S * 0.43, S * 0.37),
-                    QPointF(S * 0.43, S * 0.63),
-                    QPointF(S * 0.66, S * 0.50),
-                ]
-            )
-        )
-        p.setCompositionMode(QPainter.CompositionMode_SourceOver)
-
-    return _make(draw, color, size)
-
-
 def dots_icon(color, size=20):
     def draw(p, S, c):
         p.setPen(Qt.NoPen)

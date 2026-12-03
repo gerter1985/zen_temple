@@ -8,11 +8,8 @@ python -m pip install --upgrade pip >nul
 python -m pip install --upgrade -r requirements.txt pyinstaller
 if errorlevel 1 goto :error
 
-echo [2/5] Готую папку tools (mpv.exe + yt-dlp.exe)...
+echo [2/5] Готую папку tools (mpv.exe)...
 if not exist tools mkdir tools
-if not exist "tools\yt-dlp.exe" (
-  powershell -NoProfile -Command "Invoke-WebRequest -Uri 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe' -OutFile 'tools\yt-dlp.exe'"
-)
 if not exist "tools\mpv.exe" (
   echo Завантажую mpv для Windows...
   powershell -NoProfile -Command ^

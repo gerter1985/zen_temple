@@ -3,7 +3,7 @@ set -e
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP="herter-music"
-VERSION="1.5.4"
+VERSION="1.5.5"
 ARCH="all"
 PKG="${APP}_${VERSION}_${ARCH}"
 OUT_DIR="${1:-$DIR/dist}"
@@ -20,7 +20,7 @@ mkdir -p "$ROOT/usr/share/applications"
 mkdir -p "$ROOT/usr/share/icons/hicolor/scalable/apps"
 mkdir -p "$ROOT/usr/share/pixmaps"
 
-for file in main.py engine.py library.py youtube.py icons.py theme.py vinyl.py widgets.py settings.py miniplayer.py; do
+for file in main.py engine.py library.py icons.py theme.py vinyl.py widgets.py settings.py miniplayer.py; do
     install -m 644 "$DIR/$file" "$ROOT/opt/$APP/$file"
 done
 install -m 644 "$DIR/assets/icon.svg" "$ROOT/opt/$APP/assets/icon.svg"
@@ -56,7 +56,7 @@ Version: $VERSION
 Section: sound
 Priority: optional
 Architecture: $ARCH
-Depends: python3 (>= 3.8), python3-pyqt5, python3-mutagen, mpv, ffmpeg, yt-dlp | youtube-dl, xdg-utils
+Depends: python3 (>= 3.8), python3-pyqt5, python3-mutagen, mpv, ffmpeg, xdg-utils
 Maintainer: Herter OS <herter@localhost>
 Installed-Size: __SIZE__
 Description: Herter Music - всеїдний музичний програвач

@@ -6,6 +6,7 @@ mpv обрано тому, що він відтворює практично б�
 
 import json
 import os
+import queue
 import shutil
 import socket
 import subprocess
@@ -87,7 +88,8 @@ class MpvEngine(QObject):
         self._reader = None
         self._log_handle = None
         self._connect_thread = None
-        self._pending_sends = []
+        self._writer = None
+        self._send_queue = queue.Queue()
         self._running = False
         self._lock = threading.Lock()
         self._req_id = 0
@@ -146,39 +148,41 @@ class MpvEngine(QObject):
 
         self._log("mpv pid=%s, IPC: %s" % (self._proc.pid, self._socket_path))
 
-        if IS_WINDOWS:
-            self._running = True
-            self._poll.start()
-            self._connect_thread = threading.Thread(
-                target=self._connect_windows, daemon=True
-            )
-            self._connect_thread.start()
-            return True
-
-        deadline = time.time() + 8.0
-        while time.time() < deadline:
-            if os.path.exists(self._socket_path):
-                break
-            if self._proc.poll() is not None:
-                self.errorOccurred.emit("mpv завершився одразу після запуску.")
-                return False
-            time.sleep(0.05)
-
-        try:
-            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            sock.settimeout(5.0)
-            sock.connect(self._socket_path)
-            sock.settimeout(None)
-        except OSError as exc:
-            self.errorOccurred.emit("Не вдалося під'єднатися до mpv: %s" % exc)
-            return False
-
-        self._sock = sock
         self._running = True
-        self._start_reader()
-        self._observe_props()
-        self._poll.start()
+        target = self._connect_windows if IS_WINDOWS else self._connect_unix
+        self._connect_thread = threading.Thread(target=target, daemon=True)
+        self._connect_thread.start()
         return True
+
+    def _connect_unix(self):
+        deadline = time.time() + 8.0
+        last_error = None
+        while self._running and time.time() < deadline:
+            proc = self._proc
+            if proc is not None and proc.poll() is not None:
+                self._running = False
+                self._log("mpv завершився, код %s" % proc.returncode)
+                self.errorOccurred.emit("mpv завершився одразу після запуску.")
+                return
+            if os.path.exists(self._socket_path):
+                try:
+                    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    sock.settimeout(1.0)
+                    sock.connect(self._socket_path)
+                    sock.settimeout(None)
+                except OSError as exc:
+                    last_error = exc
+                    time.sleep(0.05)
+                    continue
+                self._sock = sock
+                self._log("Підключено до IPC mpv.")
+                self.connected.emit()
+                return
+            time.sleep(0.05)
+        if self._running:
+            self._running = False
+            self._log("Не вдалося підключитися до mpv: %s" % last_error)
+            self.errorOccurred.emit("Не вдалося під'єднатися до mpv.")
 
     def _open_log(self):
         try:
@@ -231,17 +235,35 @@ class MpvEngine(QObject):
         sock = self._sock
         if sock is None or not self._running:
             return
-        with self._lock:
-            pending, self._pending_sends = self._pending_sends, []
-            for data in pending:
-                if not self._write_all(sock, data):
-                    break
+        self._start_writer()
         self._start_reader()
+        self._poll.start()
         self._observe_props()
 
     def _start_reader(self):
         self._reader = threading.Thread(target=self._read_loop, daemon=True)
         self._reader.start()
+
+    def _start_writer(self):
+        self._writer = threading.Thread(target=self._write_loop, daemon=True)
+        self._writer.start()
+
+    def _write_loop(self):
+        while True:
+            try:
+                data = self._send_queue.get(timeout=0.5)
+            except queue.Empty:
+                if not self._running:
+                    return
+                continue
+            if data is None:
+                return
+            sock = self._sock
+            if sock is None:
+                continue
+            if not self._write_all(sock, data):
+                self._log("Не вдалося записати команду в IPC mpv.")
+                return
 
     def _observe_props(self):
         for name in (
@@ -259,9 +281,10 @@ class MpvEngine(QObject):
     def shutdown(self):
         self._running = False
         self._poll.stop()
-        self._send({"command": ["quit"]})
-        time.sleep(0.05)
-        self._pending_sends.clear()
+        try:
+            self._send_queue.put_nowait(None)
+        except queue.Full:
+            pass
         if self._sock is not None:
             try:
                 self._sock.close()
@@ -297,24 +320,20 @@ class MpvEngine(QObject):
         if not self._running:
             return
         data = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
-        with self._lock:
-            if self._sock is None:
-                self._pending_sends.append(data)
-                return
-            try:
-                if IS_WINDOWS:
-                    self._write_all(self._sock, data)
-                else:
-                    self._sock.sendall(data)
-            except OSError:
-                pass
+        try:
+            self._send_queue.put_nowait(data)
+        except queue.Full:
+            pass
 
     @staticmethod
     def _write_all(sock, data):
         view = memoryview(data)
         while view:
             try:
-                written = sock.write(view)
+                if hasattr(sock, "send"):
+                    written = sock.send(view)
+                else:
+                    written = sock.write(view)
             except OSError:
                 return False
             if not written:
@@ -327,7 +346,7 @@ class MpvEngine(QObject):
         self._send({"command": ["observe_property", self._req_id, name]})
 
     def _request(self, command, callback):
-        if self._sock is None or not self._running:
+        if not self._running:
             return
         self._req_id += 1
         rid = self._req_id
@@ -340,6 +359,10 @@ class MpvEngine(QObject):
         else:
             self._read_loop_buffered()
         self._running = False
+        try:
+            self._send_queue.put_nowait(None)
+        except queue.Full:
+            pass
 
     def _read_loop_buffered(self):
         reader = self._sock.makefile("rb")

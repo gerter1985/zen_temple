@@ -38,7 +38,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install --upgrade -r requirements.txt pyinstaller
 
-      - name: Prepare tools (mpv + yt-dlp)
+      - name: Prepare tools (mpv)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -47,7 +47,6 @@ jobs:
           $mpv = Get-ChildItem -Path "$env:ProgramData\chocolatey" -Recurse -Filter mpv.exe -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $mpv) { throw "mpv.exe not found after install" }
           Copy-Item (Join-Path $mpv.DirectoryName '*') tools -Recurse -Force
-          Invoke-WebRequest -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "tools\yt-dlp.exe"
           Get-ChildItem tools | Select-Object Name, Length
 
       - name: Build app with PyInstaller

@@ -51,7 +51,6 @@ from icons import (
     shuffle_icon,
     usb_icon,
     volume_icon,
-    youtube_icon,
 )
 from library import (
     ScanTask,
@@ -70,18 +69,9 @@ from settings import (
 from theme import build_qss, theme_colors
 from widgets import AlbumArtView, ClickSlider, EqualizerBars, TrackDelegate
 from vinyl import VinylWidget
-from youtube import (
-    PlaylistFetchTask,
-    StreamResolveTask,
-    ThumbnailTask,
-    is_youtube_url,
-    thumb_path_for,
-)
-
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CACHE_PATH = os.path.join(CONFIG_DIR, "library.json")
 PLAYLISTS_PATH = os.path.join(CONFIG_DIR, "playlists.json")
-YOUTUBE_PATH = os.path.join(CONFIG_DIR, "youtube.json")
 COVERS_DIR = os.path.join(CONFIG_DIR, "covers")
 
 _STARTUP_STAGE = "init"
@@ -145,15 +135,8 @@ class MainWindow(QMainWindow):
         self.path_to_index = {}
         self.view_path_to_index = {}
         self.playlists = {}
-        self.yt_playlists = {}
         self.active_playlist = None
-        self.active_yt = None
         self._pending_playlist = None
-        self._yt_task = None
-        self._yt_resolve_tasks = {}
-        self._yt_thumb_tasks = {}
-        self._yt_token = 0
-        self._yt_loading = False
         self.scanned_roots = set()
         self.current_index = -1
         self.current_path = None
@@ -186,16 +169,11 @@ class MainWindow(QMainWindow):
         self._closing = False
         self._engine_error_shown = False
         self._restored = False
-        self._yt_save_timer = QTimer(self)
-        self._yt_save_timer.setSingleShot(True)
-        self._yt_save_timer.setInterval(1200)
-        self._yt_save_timer.timeout.connect(self._save_youtube)
         self._playlists_save_timer = QTimer(self)
         self._playlists_save_timer.setSingleShot(True)
         self._playlists_save_timer.setInterval(1200)
         self._playlists_save_timer.timeout.connect(self._save_playlists)
         self._load_playlists()
-        self._load_youtube()
 
         self.setWindowTitle("Herter Music")
         self.setMinimumSize(1080, 700)
@@ -214,7 +192,7 @@ class MainWindow(QMainWindow):
         _startup_log("MainWindow: create engine")
         self.engine = MpvEngine()
         self._bind_engine()
-        QTimer.singleShot(0, self._start_engine)
+        self._engine_started = False
 
         self._apply_visual_settings()
         self._update_toggle_icons()
@@ -223,10 +201,19 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(400, self._setup_tray)
         _startup_log("MainWindow: ready")
 
+    def _ensure_engine(self):
+        if self._engine_started:
+            return
+        self._start_engine()
+
     def _start_engine(self):
+        if self._engine_started:
+            return
+        self._engine_started = True
         _startup_log("engine: start")
         started = self.engine.start()
         if not started:
+            self._engine_started = False
             self.statusBar().showMessage("mpv не запущено")
             return
         self.engine.set_volume(get_value(self.settings, "player/volume"))
@@ -470,11 +457,6 @@ class MainWindow(QMainWindow):
         self.btn_drives.clicked.connect(self._show_drives_menu)
         head.addWidget(self.btn_drives)
 
-        self.btn_youtube = QToolButton()
-        self.btn_youtube.setToolTip("Додати музику з YouTube за посиланням")
-        self.btn_youtube.setIconSize(QSize(20, 20))
-        self.btn_youtube.clicked.connect(self._add_youtube_playlist)
-        head.addWidget(self.btn_youtube)
         layout.addLayout(head)
 
         playlist_row = QHBoxLayout()
@@ -877,10 +859,7 @@ class MainWindow(QMainWindow):
         self.settings.setValue("state/last_path", track["path"])
         self.settings.setValue("state/last_position", resume or 0)
 
-        if track.get("source") == "youtube":
-            self._play_youtube(track)
-            return
-
+        self._ensure_engine()
         self.engine_has_file = True
         self.playing = True
         self.engine.play(track["path"])
@@ -893,54 +872,6 @@ class MainWindow(QMainWindow):
         index = self.path_to_index.get(path)
         if index is not None:
             self.play_index(index)
-
-    def _play_youtube(self, track):
-        url = track.get("webpage_url") or ""
-        if not url and track.get("video_id"):
-            url = "https://www.youtube.com/watch?v=%s" % track["video_id"]
-        if not url:
-            self.statusBar().showMessage("Немає посилання на відео YouTube")
-            return
-        self._yt_token += 1
-        token = self._yt_token
-        self.engine_has_file = False
-        self.playing = False
-        self._update_playing_ui()
-        self.statusBar().showMessage(
-            "Готую потік YouTube: %s…" % track.get("title", "")
-        )
-        task = StreamResolveTask(token, url, self)
-        task.done.connect(self._on_yt_stream_ready)
-        task.failed.connect(self._on_yt_stream_failed)
-        self._yt_resolve_tasks[token] = task
-        task.start()
-
-    def _on_yt_stream_ready(self, token, stream_url):
-        task = self._yt_resolve_tasks.pop(token, None)
-        if task is not None:
-            task.deleteLater()
-        if token != self._yt_token:
-            return
-        self.engine_has_file = True
-        self.playing = True
-        self.engine.play(stream_url)
-        self._update_playing_ui()
-        track = self._current_track()
-        if track is not None:
-            self.statusBar().showMessage(
-                "Грає з YouTube: %s" % track.get("title", "")
-            )
-
-    def _on_yt_stream_failed(self, token, message):
-        task = self._yt_resolve_tasks.pop(token, None)
-        if task is not None:
-            task.deleteLater()
-        if token != self._yt_token:
-            return
-        self.engine_has_file = False
-        self.playing = False
-        self._update_playing_ui()
-        self.statusBar().showMessage("Не вдалося відтворити YouTube: %s" % message)
 
     def _current_track(self):
         if 0 <= self.current_index < len(self.view):
@@ -1023,7 +954,9 @@ class MainWindow(QMainWindow):
             self._last_volume = value
         self._update_volume_icon()
         if not self._syncing_volume:
-            self.engine.set_volume(value)
+            self.settings.setValue("player/volume", value)
+            if self._engine_started:
+                self.engine.set_volume(value)
 
     # ----------------------------------------------------------------- seek
     def _seek_pressed(self):
@@ -1078,10 +1011,7 @@ class MainWindow(QMainWindow):
         self.album_name.setText(album or "Без альбому")
         self.album_artist.setText(artist or "Невідомий виконавець")
 
-        if track.get("source") == "youtube":
-            cover = self._youtube_cover(track)
-        else:
-            cover = self._cover_for(track.get("path"))
+        cover = self._cover_for(track.get("path"))
         letter = self._cover_letter(album or artist)
         self.album_art.set_cover(cover, letter)
         self.vinyl.set_cover(cover, letter)
@@ -1162,110 +1092,11 @@ class MainWindow(QMainWindow):
             self._cover_cache.pop(first_key, None)
         return pixmap
 
-    def _pixmap_from_file(self, path):
-        if not path or not os.path.isfile(path):
-            return None
-        key = "\0yt:" + path
-        if key in self._cover_cache:
-            cached = self._cover_cache[key]
-            return cached if isinstance(cached, QPixmap) else None
-        pixmap = None
-        try:
-            with open(path, "rb") as handle:
-                data = handle.read()
-            image = QImage.fromData(data)
-            if not image.isNull():
-                pixmap = QPixmap.fromImage(image)
-        except OSError:
-            pixmap = None
-        self._cover_cache[key] = pixmap if pixmap is not None else False
-        return pixmap
-
     def _list_cover(self, track):
         if not isinstance(track, dict):
             return None
-        if track.get("source") == "youtube":
-            return self._youtube_cover(track)
         path = track.get("path")
         return self._cover_for(path) if path else None
-
-    def _load_youtube_cover_file(self, path):
-        pixmap = self._pixmap_from_file(path)
-        if pixmap is not None:
-            return pixmap
-        try:
-            os.remove(path)
-        except OSError:
-            pass
-        self._cover_cache.pop("\0yt:" + path, None)
-        return None
-
-    def _youtube_cover(self, track):
-        path = track.get("cover_path")
-        if path and os.path.isfile(path):
-            pixmap = self._load_youtube_cover_file(path)
-            if pixmap is not None:
-                return pixmap
-            track["cover_path"] = ""
-        self._request_youtube_thumb(track)
-        return None
-
-    def _request_youtube_thumb(self, track):
-        video_id = track.get("video_id") or ""
-        if not video_id or video_id in self._yt_thumb_tasks:
-            return
-        destination = thumb_path_for(COVERS_DIR, video_id)
-        if os.path.isfile(destination):
-            pixmap = self._load_youtube_cover_file(destination)
-            if pixmap is not None:
-                track["cover_path"] = destination
-                self._yt_save_timer.start()
-                self._playlists_save_timer.start()
-                return pixmap
-            track["cover_path"] = ""
-        url = "https://i.ytimg.com/vi/%s/hqdefault.jpg" % video_id
-        task = ThumbnailTask(video_id, url, destination, self)
-        task.done.connect(self._on_yt_thumb_ready)
-        task.failed.connect(self._on_yt_thumb_failed)
-        self._yt_thumb_tasks[video_id] = task
-        task.start()
-
-    def _on_yt_thumb_ready(self, video_id, path):
-        task = self._yt_thumb_tasks.pop(video_id, None)
-        if task is not None:
-            task.deleteLater()
-        for playlist in self.yt_playlists.values():
-            for entry in playlist.get("entries") or []:
-                if isinstance(entry, dict) and entry.get("video_id") == video_id:
-                    entry["cover_path"] = path
-        for items in self.playlists.values():
-            for entry in items:
-                if (
-                    isinstance(entry, dict)
-                    and entry.get("source") == "youtube"
-                    and entry.get("video_id") == video_id
-                ):
-                    entry["cover_path"] = path
-        self._yt_save_timer.start()
-        self._playlists_save_timer.start()
-        self.playlist.viewport().update()
-        track = self._current_track()
-        if track is None or track.get("video_id") != video_id:
-            return
-        cover = self._pixmap_from_file(path)
-        if cover is None:
-            return
-        letter = self._cover_letter(
-            track.get("album") or track.get("artist") or ""
-        )
-        self.album_art.set_cover(cover, letter)
-        self.vinyl.set_cover(cover, letter)
-        self.mini.set_cover(cover, letter)
-
-    def _on_yt_thumb_failed(self, video_id, _message):
-        task = self._yt_thumb_tasks.pop(video_id, None)
-        if task is not None:
-            task.deleteLater()
 
     # --------------------------------------------------------- play list ops
     def _search_changed(self, _text):
@@ -1273,9 +1104,6 @@ class MainWindow(QMainWindow):
 
     def _rebuild_playlist(self):
         text = self.search.text().strip().lower()
-        if self.active_yt is not None:
-            self._rebuild_youtube_playlist(text)
-            return
         rows = []
         if self.active_playlist is not None:
             for index, item in enumerate(
@@ -1338,32 +1166,6 @@ class MainWindow(QMainWindow):
         self._update_count(len(rows))
         self._start_populate(rows)
 
-    def _rebuild_youtube_playlist(self, text):
-        playlist = self.yt_playlists.get(self.active_yt) or {}
-        rows = list(playlist.get("entries") or [])
-        if text:
-            filtered = []
-            for track in rows:
-                haystack = " ".join(
-                    str(track.get(key, ""))
-                    for key in ("title", "artist", "album", "path")
-                ).lower()
-                if text in haystack:
-                    filtered.append(track)
-            rows = filtered
-
-        self.view = rows
-        self.view_path_to_index = {
-            track["path"]: index for index, track in enumerate(rows)
-        }
-        self.path_to_index = self.view_path_to_index
-        if self.current_path:
-            view_index = self.view_path_to_index.get(self.current_path)
-            self.current_index = view_index if view_index is not None else -1
-
-        self._update_count(len(rows))
-        self._start_populate([(index, track) for index, track in enumerate(rows)])
-
     def _start_populate(self, rows):
         self._populate_token += 1
         token = self._populate_token
@@ -1414,11 +1216,7 @@ class MainWindow(QMainWindow):
     def _update_count(self, visible=None):
         if visible is None:
             visible = self.playlist.count()
-        if self.active_yt is not None:
-            total = len(
-                (self.yt_playlists.get(self.active_yt) or {}).get("entries") or []
-            )
-        elif self.active_playlist is not None:
+        if self.active_playlist is not None:
             total = len({
                 self._playlist_item_key(item)
                 for item in self.playlists.get(self.active_playlist, [])
@@ -1450,10 +1248,6 @@ class MainWindow(QMainWindow):
         if isinstance(item, str):
             return item.strip()
         if isinstance(item, dict):
-            if item.get("source") == "youtube":
-                return item.get("path") or (
-                    "yt:%s" % item.get("video_id", "")
-                )
             path = item.get("path")
             return path.strip() if isinstance(path, str) else ""
         return ""
@@ -1463,20 +1257,6 @@ class MainWindow(QMainWindow):
         if not key:
             return None
         if isinstance(item, dict):
-            if item.get("source") == "youtube":
-                video_id = item.get("video_id") or ""
-                if not item.get("webpage_url") and video_id:
-                    item["webpage_url"] = (
-                        "https://www.youtube.com/watch?v=%s" % video_id
-                    )
-                if video_id:
-                    cached = thumb_path_for(COVERS_DIR, video_id)
-                    current = item.get("cover_path")
-                    if os.path.isfile(cached) and not (
-                        current and os.path.isfile(current)
-                    ):
-                        item["cover_path"] = cached
-                return item
             path = item.get("path")
             if path:
                 for track in self.tracks:
@@ -1503,23 +1283,12 @@ class MainWindow(QMainWindow):
             cleaned = []
             seen = set()
             for item in items:
-                if isinstance(item, str):
-                    key = item.strip()
-                    if not key or key in seen:
-                        continue
-                    cleaned.append(key)
-                    seen.add(key)
+                if not isinstance(item, str):
                     continue
-                if not isinstance(item, dict):
-                    continue
-                if item.get("source") != "youtube":
-                    continue
-                key = self._playlist_item_key(item)
+                key = item.strip()
                 if not key or key in seen:
                     continue
-                copied = dict(item)
-                copied["source"] = "youtube"
-                cleaned.append(copied)
+                cleaned.append(key)
                 seen.add(key)
             self.playlists[name] = cleaned
 
@@ -1533,47 +1302,6 @@ class MainWindow(QMainWindow):
         except OSError:
             pass
 
-    def _load_youtube(self):
-        self.yt_playlists = {}
-        try:
-            with open(YOUTUBE_PATH, "r", encoding="utf-8") as handle:
-                data = json.load(handle)
-        except (OSError, ValueError):
-            return
-        if not isinstance(data, dict):
-            return
-        for name, playlist in data.items():
-            if not isinstance(name, str) or not isinstance(playlist, dict):
-                continue
-            entries = playlist.get("entries")
-            if not isinstance(entries, list):
-                continue
-            cleaned = [entry for entry in entries if isinstance(entry, dict)]
-            playlist["entries"] = cleaned
-            self.yt_playlists[name] = playlist
-
-    def _save_youtube(self):
-        try:
-            os.makedirs(CONFIG_DIR, exist_ok=True)
-            temporary = YOUTUBE_PATH + ".tmp"
-            with open(temporary, "w", encoding="utf-8") as handle:
-                json.dump(self.yt_playlists, handle, ensure_ascii=False, indent=2)
-            os.replace(temporary, YOUTUBE_PATH)
-        except OSError:
-            pass
-
-    def _unique_youtube_name(self, base):
-        name = (base or "").strip() or "Плейлист YouTube"
-        if name not in self.yt_playlists and name not in self.playlists:
-            return name
-        counter = 2
-        while (
-            "%s (%d)" % (name, counter) in self.yt_playlists
-            or "%s (%d)" % (name, counter) in self.playlists
-        ):
-            counter += 1
-        return "%s (%d)" % (name, counter)
-
     def _refresh_playlist_combo(self):
         combo = getattr(self, "playlist_combo", None)
         if combo is None:
@@ -1583,25 +1311,14 @@ class MainWindow(QMainWindow):
         combo.addItem("Уся бібліотека", None)
         for name in self.playlists:
             combo.addItem(name, name)
-        if self.yt_playlists:
-            combo.insertSeparator(combo.count())
-            for name in self.yt_playlists:
-                combo.addItem("YouTube • %s" % name, ("yt", name))
-        target = ("yt", self.active_yt) if self.active_yt else self.active_playlist
-        index = combo.findData(target)
+        index = combo.findData(self.active_playlist)
         combo.setCurrentIndex(index if index >= 0 else 0)
         combo.blockSignals(False)
 
     def _playlist_changed(self, _index=None):
         if not hasattr(self, "playlist_combo"):
             return
-        data = self.playlist_combo.currentData()
-        if isinstance(data, tuple) and len(data) == 2 and data[0] == "yt":
-            self.active_yt = data[1]
-            self.active_playlist = None
-        else:
-            self.active_yt = None
-            self.active_playlist = data
+        self.active_playlist = self.playlist_combo.currentData()
         self._rebuild_playlist()
         self._update_count(len(self.view))
 
@@ -1630,139 +1347,6 @@ class MainWindow(QMainWindow):
             "Створено плейліст «%s». Натисни «+», щоб додати треки." % name
         )
 
-    def _add_youtube_playlist(self):
-        text, ok = QInputDialog.getText(
-            self,
-            "YouTube",
-            "Встав посилання на плейлист або відео YouTube:",
-            text="",
-        )
-        if not ok:
-            return
-        url = (text or "").strip()
-        if not url:
-            return
-        if not is_youtube_url(url):
-            QMessageBox.warning(
-                self,
-                "YouTube",
-                "Це не схоже на посилання YouTube.\n"
-                "Приклад: https://www.youtube.com/playlist?list=…",
-            )
-            return
-        self._fetch_youtube(url)
-
-    def _fetch_youtube(self, url):
-        if self._yt_loading:
-            self.statusBar().showMessage("Вже завантажую інший плейлист YouTube…")
-            return
-        self._yt_loading = True
-        self.statusBar().showMessage("Завантажую інформацію з YouTube…")
-        task = PlaylistFetchTask(url, self)
-        task.done.connect(self._on_youtube_loaded)
-        task.failed.connect(self._on_youtube_failed)
-        self._yt_task = task
-        task.start()
-
-    def _on_youtube_loaded(self, data):
-        self._yt_loading = False
-        task = self._yt_task
-        self._yt_task = None
-        if task is not None:
-            task.deleteLater()
-        entries = data.get("entries") or []
-        if not entries:
-            QMessageBox.warning(
-                self,
-                "YouTube",
-                "У цьому плейлисті не знайдено відео.",
-            )
-            self.statusBar().showMessage("Плейлист YouTube порожній")
-            return
-        name = self._unique_youtube_name(data.get("title"))
-        data["title"] = name
-        self.yt_playlists[name] = data
-        self._save_youtube()
-        self.active_yt = name
-        self.active_playlist = None
-        self._refresh_playlist_combo()
-        self._rebuild_playlist()
-        self.statusBar().showMessage(
-            "Додано плейлист YouTube «%s»: %d треків" % (name, len(entries))
-        )
-
-    def _on_youtube_failed(self, message):
-        self._yt_loading = False
-        task = self._yt_task
-        self._yt_task = None
-        if task is not None:
-            task.deleteLater()
-        self.statusBar().showMessage("Помилка YouTube: %s" % message)
-        QMessageBox.warning(
-            self,
-            "YouTube",
-            "Не вдалося завантажити плейлист.\n\n%s\n\n"
-            "Перевір інтернет і чи встановлено yt-dlp." % message,
-        )
-
-    def _refresh_youtube_playlist(self):
-        name = self.active_yt
-        if name is None:
-            return
-        playlist = self.yt_playlists.get(name) or {}
-        url = playlist.get("url")
-        if not url:
-            return
-        if self._yt_loading:
-            self.statusBar().showMessage("Вже завантажую інший плейлист YouTube…")
-            return
-        self._yt_loading = True
-        self._yt_refresh_name = name
-        self.statusBar().showMessage("Оновлюю плейлист YouTube…")
-        task = PlaylistFetchTask(url, self)
-        task.done.connect(self._on_youtube_refreshed)
-        task.failed.connect(self._on_youtube_failed)
-        self._yt_task = task
-        task.start()
-
-    def _on_youtube_refreshed(self, data):
-        self._yt_loading = False
-        task = self._yt_task
-        self._yt_task = None
-        if task is not None:
-            task.deleteLater()
-        name = getattr(self, "_yt_refresh_name", None)
-        if name not in self.yt_playlists:
-            return
-        data["title"] = self.yt_playlists[name].get("title", name)
-        self.yt_playlists[name] = data
-        self._save_youtube()
-        self._rebuild_playlist()
-        self.statusBar().showMessage(
-            "Плейлист YouTube оновлено: %d треків"
-            % len(data.get("entries") or [])
-        )
-
-    def _delete_youtube_playlist(self):
-        name = self.active_yt
-        if name is None:
-            return
-        answer = QMessageBox.question(
-            self,
-            "Видалити плейлист YouTube",
-            "Видалити плейлист «%s» з пам'яті програми?" % name,
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
-        )
-        if answer != QMessageBox.Yes:
-            return
-        self.yt_playlists.pop(name, None)
-        self.active_yt = None
-        self._save_youtube()
-        self._refresh_playlist_combo()
-        self._rebuild_playlist()
-        self.statusBar().showMessage("Плейлист YouTube видалено")
-
     def _show_playlist_menu(self):
         menu = QMenu(self)
         rename = QAction("Перейменувати плейліст…", self)
@@ -1782,33 +1366,6 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction(add_files)
         menu.addAction(add_album)
-        menu.addSeparator()
-        add_youtube = QAction("Додати плейлист YouTube…", self)
-        add_youtube.triggered.connect(self._add_youtube_playlist)
-        menu.addAction(add_youtube)
-        if self.active_yt is not None:
-            copy_menu = menu.addMenu("Додати весь плейлист у власний")
-            entries = (
-                self.yt_playlists.get(self.active_yt) or {}
-            ).get("entries") or []
-            for name in self.playlists:
-                action = copy_menu.addAction(name)
-                action.triggered.connect(
-                    lambda _checked=False, n=name, e=entries:
-                    self._add_youtube_entries_to_playlist(n, e)
-                )
-            copy_menu.addSeparator()
-            copy_new = copy_menu.addAction("Новий плейліст…")
-            copy_new.triggered.connect(
-                lambda: self._add_youtube_entries_to_new_playlist(entries)
-            )
-            menu.addSeparator()
-            refresh = QAction("Оновити з YouTube", self)
-            refresh.triggered.connect(self._refresh_youtube_playlist)
-            remove = QAction("Видалити плейлист YouTube…", self)
-            remove.triggered.connect(self._delete_youtube_playlist)
-            menu.addAction(refresh)
-            menu.addAction(remove)
         button = getattr(self, "btn_playlist_menu", None)
         if button is not None:
             menu.exec_(button.mapToGlobal(button.rect().bottomLeft()))
@@ -1939,7 +1496,6 @@ class MainWindow(QMainWindow):
         name = self._unique_playlist_name(name)
         self.playlists[name] = []
         self._add_paths_to_playlist(name, paths)
-        self.active_yt = None
         self.active_playlist = name
         self._save_playlists()
         self._refresh_playlist_combo()
@@ -1980,42 +1536,6 @@ class MainWindow(QMainWindow):
         album, artist = albums[index]
         self._add_album_to_playlist(self.active_playlist, album, artist)
 
-    def _add_track_to_playlist(self, name, track):
-        if name not in self.playlists or not isinstance(track, dict):
-            return False
-        key = self._playlist_item_key(track)
-        if not key:
-            return False
-        current = self.playlists[name]
-        if any(self._playlist_item_key(item) == key for item in current):
-            return False
-        if track.get("source") == "youtube":
-            current.append(dict(track))
-        else:
-            path = track.get("path")
-            if not path:
-                return False
-            current.append(path)
-        self._save_playlists()
-        return True
-
-    def _add_track_to_new_playlist(self, track):
-        if not isinstance(track, dict):
-            return
-        name, ok = QInputDialog.getText(
-            self, "Новий плейліст", "Назва плейліста:", text="Мій плейліст"
-        )
-        if not ok:
-            return
-        name = self._unique_playlist_name(name)
-        self.playlists[name] = []
-        self._add_track_to_playlist(name, track)
-        self.active_yt = None
-        self.active_playlist = name
-        self._save_playlists()
-        self._refresh_playlist_combo()
-        self._rebuild_playlist()
-
     def _add_path_to_new_playlist(self, path):
         key = (path or "").strip()
         if not key:
@@ -2027,43 +1547,6 @@ class MainWindow(QMainWindow):
             return
         name = self._unique_playlist_name(name)
         self.playlists[name] = [key]
-        self.active_playlist = name
-        self._save_playlists()
-        self._refresh_playlist_combo()
-        self._rebuild_playlist()
-
-    def _add_youtube_entries_to_playlist(self, name, entries):
-        if name not in self.playlists:
-            return
-        current = self.playlists[name]
-        keys = {self._playlist_item_key(item) for item in current}
-        added = 0
-        for entry in entries:
-            if not isinstance(entry, dict) or entry.get("source") != "youtube":
-                continue
-            key = self._playlist_item_key(entry)
-            if not key or key in keys:
-                continue
-            current.append(dict(entry))
-            keys.add(key)
-            added += 1
-        if added:
-            self._save_playlists()
-            self._rebuild_playlist()
-            self.statusBar().showMessage(
-                "Додано у плейліст «%s»: %d" % (name, added)
-            )
-
-    def _add_youtube_entries_to_new_playlist(self, entries):
-        name, ok = QInputDialog.getText(
-            self, "Новий плейліст", "Назва плейліста:", text="Мій плейліст"
-        )
-        if not ok:
-            return
-        name = self._unique_playlist_name(name)
-        self.playlists[name] = []
-        self._add_youtube_entries_to_playlist(name, entries)
-        self.active_yt = None
         self.active_playlist = name
         self._save_playlists()
         self._refresh_playlist_combo()
@@ -2091,9 +1574,6 @@ class MainWindow(QMainWindow):
             return
         data = item.data(Qt.UserRole) or {}
         path = data.get("path")
-        if data.get("source") == "youtube":
-            self._youtube_context_menu(data, position)
-            return
         menu = QMenu(self)
         action_play = QAction("Відтворити", self)
         action_play.triggered.connect(lambda: self._play_path(path))
@@ -2148,70 +1628,6 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction(action_remove)
         menu.exec_(self.playlist.viewport().mapToGlobal(position))
-
-    def _youtube_context_menu(self, data, position):
-        menu = QMenu(self)
-        play = QAction("Відтворити", self)
-        play.triggered.connect(lambda: self._play_path(data.get("path")))
-        menu.addAction(play)
-        url = data.get("webpage_url")
-        if url:
-            open_url = QAction("Відкрити на YouTube", self)
-            open_url.triggered.connect(lambda: self._open_url(url))
-            menu.addAction(open_url)
-        menu.addSeparator()
-        add_menu = menu.addMenu("Додати до плейліста")
-        for name in self.playlists:
-            action = add_menu.addAction(name)
-            action.triggered.connect(
-                lambda _checked=False, n=name: self._add_track_to_playlist(n, data)
-            )
-        add_menu.addSeparator()
-        action_new = add_menu.addAction("Новий плейліст…")
-        action_new.triggered.connect(
-            lambda: self._add_track_to_new_playlist(data)
-        )
-        if self.active_playlist is not None:
-            remove_from_playlist = QAction("Прибрати з цього плейліста", self)
-            remove_from_playlist.triggered.connect(
-                lambda: self._remove_from_active_playlist(data.get("path"))
-            )
-            menu.addSeparator()
-            menu.addAction(remove_from_playlist)
-        if self.active_yt is not None:
-            remove = QAction("Прибрати з плейлиста YouTube", self)
-            remove.triggered.connect(
-                lambda: self._remove_youtube_entry(data.get("video_id"))
-            )
-            menu.addSeparator()
-            menu.addAction(remove)
-        menu.exec_(self.playlist.viewport().mapToGlobal(position))
-
-    def _remove_youtube_entry(self, video_id):
-        name = self.active_yt
-        if name is None or video_id is None:
-            return
-        playlist = self.yt_playlists.get(name)
-        if not playlist:
-            return
-        playlist["entries"] = [
-            entry
-            for entry in playlist.get("entries") or []
-            if entry.get("video_id") != video_id
-        ]
-        self._save_youtube()
-        self._rebuild_playlist()
-        self.statusBar().showMessage("Відео прибрано з плейлиста YouTube")
-
-    def _open_url(self, url):
-        if not url:
-            return
-        import webbrowser
-
-        try:
-            webbrowser.open(url)
-        except Exception:  # noqa: BLE001
-            pass
 
     def _open_folder(self, folder):
         if folder and os.path.isdir(folder):
@@ -2583,7 +1999,6 @@ class MainWindow(QMainWindow):
         self.btn_add.setIcon(plus_icon(text, 20))
         self.btn_rescan.setIcon(refresh_icon(text, 20))
         self.btn_drives.setIcon(usb_icon(text, 20))
-        self.btn_youtube.setIcon(youtube_icon(self.colors["accent"], 20))
         self.btn_new_playlist.setIcon(plus_icon(text, 18))
         self.btn_playlist_menu.setIcon(dots_icon(muted, 18))
         self._update_toggle_icons()
@@ -2762,25 +2177,13 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         self._closing = True
         self._save_state()
-        self._yt_save_timer.stop()
         self._playlists_save_timer.stop()
-        self._save_youtube()
         self._save_playlists()
         self.settings.setValue("window/geometry", self.saveGeometry())
         self.settings.sync()
         if self._scan_task is not None and self._scan_task.isRunning():
             self._scan_task.stop()
             self._scan_task.wait(2000)
-        pending_threads = list(self._yt_resolve_tasks.values())
-        pending_threads += list(self._yt_thumb_tasks.values())
-        if self._yt_task is not None:
-            pending_threads.append(self._yt_task)
-        for thread in pending_threads:
-            try:
-                if thread.isRunning():
-                    thread.wait(1500)
-            except Exception:  # noqa: BLE001
-                pass
         try:
             self.engine.shutdown()
         except Exception:
