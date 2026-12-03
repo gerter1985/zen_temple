@@ -104,7 +104,7 @@ class VideoEngine(QObject):
             self._proc = subprocess.Popen(
                 args,
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stderr=None,
                 stdin=subprocess.DEVNULL,
                 creationflags=_CREATE_NO_WINDOW,
             )
@@ -121,8 +121,7 @@ class VideoEngine(QObject):
             sock = None
             while time.time() < deadline:
                 try:
-                    sock = open(self._sock_path, "rb", buffering=0)
-                    wsock = open(self._sock_path, "wb", buffering=0)
+                    sock = open(self._sock_path, "r+b", buffering=0)
                     break
                 except OSError:
                     if self._proc.poll() is not None:
@@ -150,7 +149,6 @@ class VideoEngine(QObject):
                 return False
 
         self._sock = sock
-        if IS_WINDOWS: self._wsock = wsock
         self._running = True
         self._reader = threading.Thread(target=self._read_loop, daemon=True)
         self._reader.start()
@@ -207,8 +205,10 @@ class VideoEngine(QObject):
         with self._lock:
             try:
                 if IS_WINDOWS:
-                    self._sock.write(data)
-                    self._sock.flush()
+                    import ctypes, msvcrt
+                    h = msvcrt.get_osfhandle(self._sock.fileno())
+                    wn = ctypes.c_ulong(0)
+                    ctypes.windll.kernel32.WriteFile(h, data, len(data), ctypes.byref(wn), None)
                 else:
                     self._sock.sendall(data)
             except OSError:
@@ -226,15 +226,40 @@ class VideoEngine(QObject):
         self._pending[rid] = callback
         self._send({"command": command, "request_id": rid})
 
+    def _iter_lines(self):
+        if IS_WINDOWS:
+            import ctypes, msvcrt
+            h = msvcrt.get_osfhandle(self._sock.fileno())
+            avail = ctypes.c_ulong(0)
+            rn = ctypes.c_ulong(0)
+            buf = b""
+            while self._running:
+                if not ctypes.windll.kernel32.PeekNamedPipe(h, None, 0, None, ctypes.byref(avail), None):
+                    break
+                if avail.value == 0:
+                    time.sleep(0.02)
+                    continue
+                chunk = ctypes.create_string_buffer(min(avail.value, 4096))
+                if not ctypes.windll.kernel32.ReadFile(h, chunk, len(chunk), ctypes.byref(rn), None) or rn.value == 0:
+                    break
+                buf += chunk.raw[:rn.value]
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    if line.strip():
+                        yield line
+        else:
+            reader = self._sock.makefile("rb")
+            while self._running:
+                try:
+                    line = reader.readline()
+                except (OSError, ValueError):
+                    break
+                if not line:
+                    break
+                yield line
+
     def _read_loop(self):
-        reader = self._sock if IS_WINDOWS else self._sock.makefile("rb")
-        while self._running:
-            try:
-                line = reader.readline()
-            except (OSError, ValueError):
-                break
-            if not line:
-                break
+        for line in self._iter_lines():
             try:
                 message = json.loads(line.decode("utf-8", "replace"))
             except ValueError:

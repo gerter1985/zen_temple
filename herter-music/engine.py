@@ -178,7 +178,6 @@ class MpvEngine(QObject):
                     time.sleep(0.05)
                     continue
                 self._sock = sock
-                self._wsock = wsock
                 self._log("Підключено до IPC mpv.")
                 self.connected.emit()
                 return
@@ -220,14 +219,12 @@ class MpvEngine(QObject):
                 return
             if _wait_named_pipe(self._socket_path, 100):
                 try:
-                    sock = open(self._socket_path, "rb", buffering=0)
-                    wsock = open(self._socket_path, "wb", buffering=0)
+                    sock = open(self._socket_path, "r+b", buffering=0)
                 except OSError as exc:
                     last_error = exc
                     time.sleep(0.05)
                     continue
                 self._sock = sock
-                self._wsock = wsock
                 self._log("Підключено до IPC mpv.")
                 self.connected.emit()
                 return
@@ -264,7 +261,7 @@ class MpvEngine(QObject):
                 continue
             if data is None:
                 return
-            sock = self._wsock or self._sock
+            sock = self._sock
             if sock is None:
                 continue
             if not self._write_all(sock, data):
@@ -338,6 +335,14 @@ class MpvEngine(QObject):
             try:
                 if hasattr(sock, "send"):
                     written = sock.send(view)
+                elif IS_WINDOWS:
+                    import ctypes, msvcrt
+                    h = msvcrt.get_osfhandle(sock.fileno())
+                    wn = ctypes.c_ulong(0)
+                    b = bytes(view)
+                    if not ctypes.windll.kernel32.WriteFile(h, b, len(b), ctypes.byref(wn), None):
+                        return False
+                    written = wn.value
                 else:
                     written = sock.write(view)
                     sock.flush()
@@ -383,16 +388,25 @@ class MpvEngine(QObject):
             self._handle_line(line)
 
     def _read_loop_raw(self):
-        reader = self._sock
-        buffer = b""
+        import ctypes, msvcrt
+        h = msvcrt.get_osfhandle(self._sock.fileno())
+        avail = ctypes.c_ulong(0)
+        read_n = ctypes.c_ulong(0)
+        buf = b""
         while self._running:
-            try:
-                line = reader.readline()
-            except (OSError, ValueError):
+            if not ctypes.windll.kernel32.PeekNamedPipe(h, None, 0, None, ctypes.byref(avail), None):
                 break
-            if not line:
+            if avail.value == 0:
+                time.sleep(0.02)
+                continue
+            chunk = ctypes.create_string_buffer(min(avail.value, 4096))
+            if not ctypes.windll.kernel32.ReadFile(h, chunk, len(chunk), ctypes.byref(read_n), None) or read_n.value == 0:
                 break
-            self._handle_line(line)
+            buf += chunk.raw[:read_n.value]
+            while b"\n" in buf:
+                line, buf = buf.split(b"\n", 1)
+                if line.strip():
+                    self._handle_line(line)
 
     def _handle_line(self, line):
         try:
