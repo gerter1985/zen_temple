@@ -126,6 +126,8 @@ class MpvEngine(QObject):
             "--volume=80",
             "--msg-level=all=warn",
         ]
+        if IS_WINDOWS:
+            args.append("--ao=wasapi,winmm,sdl")
         args += self._extra_args
         try:
             self._proc = subprocess.Popen(
@@ -216,7 +218,7 @@ class MpvEngine(QObject):
                 return
             if _wait_named_pipe(self._socket_path, 100):
                 try:
-                    sock = open(self._socket_path, "r+b", buffering=0)
+                    sock = open(self._socket_path, "r+b")
                 except OSError as exc:
                     last_error = exc
                     time.sleep(0.05)
@@ -334,6 +336,7 @@ class MpvEngine(QObject):
                     written = sock.send(view)
                 else:
                     written = sock.write(view)
+                    sock.flush()
             except OSError:
                 return False
             if not written:
@@ -380,15 +383,12 @@ class MpvEngine(QObject):
         buffer = b""
         while self._running:
             try:
-                chunk = reader.read(65536)
+                line = reader.readline()
             except (OSError, ValueError):
                 break
-            if not chunk:
+            if not line:
                 break
-            buffer += chunk
-            while b"\n" in buffer:
-                line, buffer = buffer.split(b"\n", 1)
-                self._handle_line(line)
+            self._handle_line(line)
 
     def _handle_line(self, line):
         try:

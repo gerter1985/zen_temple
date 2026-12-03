@@ -68,16 +68,10 @@ from icons import (
     refresh_icon,
     stop_icon,
     subtitles_icon,
-    torrent_icon,
     volume_icon,
     youtube_icon,
 )
 from theme import ACCENTS, THEME_NAMES, build_qss, theme_colors
-from torrent_engine import (
-    TorrentSession,
-    install_webtorrent,
-    webtorrent_installed,
-)
 from vhs import VhsAnimation
 from video_engine import VideoEngine
 
@@ -92,9 +86,7 @@ else:
 
 CACHE_PATH = os.path.join(CONFIG_DIR, "videos.json")
 LINKS_PATH = os.path.join(CONFIG_DIR, "links.json")
-TORRENTS_PATH = os.path.join(CONFIG_DIR, "torrents.json")
 COVERS_DIR = os.path.join(CONFIG_DIR, "covers")
-TORRENT_DIR = os.path.join(CONFIG_DIR, "torrents-data")
 SETTINGS_PATH = os.path.join(CONFIG_DIR, "settings.ini")
 
 DEFAULTS = {
@@ -150,23 +142,6 @@ def _value(settings, key):
     return settings.value(key, default)
 
 
-class TorrentStartTask(QThread):
-    done = pyqtSignal(int, str, str)
-    failed = pyqtSignal(int, str)
-
-    def __init__(self, token, session, parent=None):
-        super().__init__(parent)
-        self.token = token
-        self.session = session
-
-    def run(self):
-        try:
-            url = self.session.start()
-            self.done.emit(self.token, url, self.session.name)
-        except Exception as exc:  # noqa: BLE001
-            self.failed.emit(self.token, str(exc))
-
-
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -178,11 +153,9 @@ class MainWindow(QMainWindow):
 
         _ensure_dir(CONFIG_DIR)
         _ensure_dir(COVERS_DIR)
-        _ensure_dir(TORRENT_DIR)
 
         self.videos = _load_json(CACHE_PATH, "videos")
         self.links = _load_json(LINKS_PATH, "links")
-        self.torrents = _load_json(TORRENTS_PATH, "torrents")
         self.mode = "videos"
         self.view = []
         self.current_item = None
@@ -202,8 +175,6 @@ class MainWindow(QMainWindow):
         self._link_task = None
         self._resolve_tasks = {}
         self._thumb_tasks = {}
-        self._torrent_session = None
-        self._torrent_task = None
         self._play_token = 0
         self._pending_play = None
         self._icon_cache = {}
@@ -222,6 +193,15 @@ class MainWindow(QMainWindow):
         self._build_ui()
         self.vhs = VhsAnimation()
         self.vhs.finished.connect(self._on_vhs_finished)
+        self._fs_hide_timer = QTimer(self)
+        self._fs_hide_timer.setSingleShot(True)
+        self._fs_hide_timer.setInterval(2500)
+        self._fs_hide_timer.timeout.connect(self._hide_fs_controls)
+        QApplication.instance().installEventFilter(self)
+        self._fs_poll = QTimer(self)
+        self._fs_poll.setInterval(120)
+        self._fs_poll.timeout.connect(self._poll_fs_input)
+        self._fs_poll.start()
         self._apply_theme()
         self._rebuild_grid()
 
@@ -277,7 +257,7 @@ class MainWindow(QMainWindow):
         titles.setSpacing(0)
         title = QLabel("Herter Video")
         title.setObjectName("AppTitle")
-        subtitle = QLabel("Відео, посилання та торенти")
+        subtitle = QLabel("Відео та YouTube")
         subtitle.setObjectName("AppSub")
         titles.addWidget(title)
         titles.addWidget(subtitle)
@@ -313,12 +293,6 @@ class MainWindow(QMainWindow):
         self.btn_add_link.clicked.connect(self._add_link)
         header.addWidget(self.btn_add_link)
 
-        self.btn_add_torrent = QToolButton()
-        self.btn_add_torrent.setToolTip("Додати торент (файл або magnet)")
-        self.btn_add_torrent.setFixedSize(40, 40)
-        self.btn_add_torrent.setIconSize(QSize(20, 20))
-        self.btn_add_torrent.clicked.connect(self._add_torrent)
-        header.addWidget(self.btn_add_torrent)
 
         self.btn_settings = QToolButton()
         self.btn_settings.setToolTip("Налаштування")
@@ -337,7 +311,6 @@ class MainWindow(QMainWindow):
         for key, label in (
             ("videos", "Відеотека"),
             ("links", "Посилання"),
-            ("torrents", "Торенти"),
         ):
             button = QToolButton()
             button.setObjectName("ModeButton")
@@ -394,7 +367,7 @@ class MainWindow(QMainWindow):
 
         hint = QLabel(
             "Подвійний клік — відтворити. Перетягни файли, папки, посилання "
-            "або .torrent у вікно."
+            "чи посилання у вікно."
         )
         hint.setObjectName("Tiny")
         hint.setWordWrap(True)
@@ -458,6 +431,7 @@ class MainWindow(QMainWindow):
         self.seek.sliderPressed.connect(self._seek_pressed)
         self.seek.sliderMoved.connect(self._seek_moved)
         self.seek.sliderReleased.connect(self._seek_released)
+        self.seek.setPageStep(5000)
         self.time_total = QLabel("0:00")
         self.time_total.setObjectName("Time")
         self.time_total.setMinimumWidth(56)
@@ -485,7 +459,7 @@ class MainWindow(QMainWindow):
 
         self.btn_audio = self._control_button("Аудіодоріжка", self._show_audio_menu)
         self.btn_subs = self._control_button("Субтитри", self._show_subtitles_menu)
-        self.btn_fullscreen = self._control_button("На весь екран (F)", self._toggle_fullscreen)
+        self.btn_fullscreen = self._control_button("На весь екран / Вихід (Esc)", self._toggle_fullscreen)
         self.btn_screenshot = self._control_button("Знімок екрана", self._screenshot)
         controls.addWidget(self.btn_audio)
         controls.addWidget(self.btn_subs)
@@ -543,7 +517,6 @@ class MainWindow(QMainWindow):
         self.btn_add_folder.setIcon(folder_icon(text, 20))
         self.btn_add_file.setIcon(plus_icon(text, 20))
         self.btn_add_link.setIcon(link_icon(text, 20))
-        self.btn_add_torrent.setIcon(torrent_icon(text, 20))
         self.btn_settings.setIcon(gear_icon(muted, 22))
         self.btn_rescan.setIcon(refresh_icon(text, 19))
         self.btn_prev.setIcon(prev_icon(text, 24))
@@ -566,8 +539,6 @@ class MainWindow(QMainWindow):
     def _current_items(self):
         if self.mode == "links":
             return self.links
-        if self.mode == "torrents":
-            return self.torrents
         return self.videos
 
     def _set_mode(self, mode):
@@ -575,7 +546,7 @@ class MainWindow(QMainWindow):
         labels = {
             "videos": "Відеотека",
             "links": "Посилання",
-            "torrents": "Торенти",
+            
         }
         self.section_label.setText(labels.get(mode, ""))
         self.search.setPlaceholderText("Пошук %s…" % labels.get(mode, "").lower())
@@ -632,9 +603,8 @@ class MainWindow(QMainWindow):
             title = title[:45] + "…"
         duration = fmt_duration(item.get("duration") or 0)
         kind = item.get("kind")
-        if kind == "torrent":
-            meta = "Торент"
-        elif kind == "link":
+
+        if kind == "link":
             meta = item.get("format") or "WEB"
         else:
             meta = item.get("format") or "ВІДЕО"
@@ -751,8 +721,6 @@ class MainWindow(QMainWindow):
     def _save_links(self):
         _save_json(LINKS_PATH, "links", self.links)
 
-    def _save_torrents(self):
-        _save_json(TORRENTS_PATH, "torrents", self.torrents)
 
     # ------------------------------------------------------------- adding
     def _add_folder(self):
@@ -877,7 +845,7 @@ class MainWindow(QMainWindow):
             task.deleteLater()
         entries = data.get("entries") or []
         if not entries:
-            self.statusBar().showMessage("Не знайдено відео за посиланням")
+            QMessageBox.warning(self, "Посилання", "За цим посиланням не знайдено відео (перевір, чи скопійовано повне посилання на ролик, а не головну сторінку YouTube).")
             return
         self._append_links(entries)
 
@@ -904,53 +872,7 @@ class MainWindow(QMainWindow):
         self._rebuild_grid()
         self.statusBar().showMessage("Додано посилань: %d" % added)
 
-    def _add_torrent(self):
-        menu = QMenu(self)
-        choose = menu.addAction("Обрати .torrent файл…")
-        magnet = menu.addAction("Вставити magnet-посилання…")
-        action = menu.exec_(self.btn_add_torrent.mapToGlobal(
-            self.btn_add_torrent.rect().bottomLeft()
-        ))
-        if action == choose:
-            path, _ = QFileDialog.getOpenFileName(
-                self,
-                "Обрати торент",
-                os.path.expanduser("~"),
-                "Торенти (*.torrent);;Усі файли (*)",
-                "",
-                QFileDialog.DontUseNativeDialog,
-            )
-            if not path:
-                return
-            self._append_torrent(path, os.path.basename(path))
-        elif action == magnet:
-            text, ok = QInputDialog.getText(
-                self, "Magnet-посилання", "Встав magnet-посилання:"
-            )
-            if not ok or not text.strip():
-                return
-            self._append_torrent(text.strip(), "Magnet-торент")
 
-    def _append_torrent(self, source, title):
-        if any(item.get("path") == source for item in self.torrents):
-            self.statusBar().showMessage("Цей торент уже додано")
-            return
-        self.torrents.append(
-            {
-                "kind": "torrent",
-                "path": source,
-                "title": title,
-                "artist": "Торент",
-                "album": "",
-                "duration": 0,
-                "format": "TORRENT",
-                "cover_path": "",
-            }
-        )
-        self._save_torrents()
-        self._set_mode("torrents")
-        self._rebuild_grid()
-        self.statusBar().showMessage("Торент додано")
 
     # --------------------------------------------------------- activation
     def _on_item_clicked(self, item):
@@ -995,48 +917,6 @@ class MainWindow(QMainWindow):
             self._resolve_tasks[token] = task
             task.start()
             return
-        if kind == "torrent":
-            self._start_torrent(token, item)
-
-    def _start_torrent(self, token, item):
-        ok = self._ensure_webtorrent()
-        if not ok:
-            self._fail_pending(token, "Торент-рушій недоступний")
-            return
-        if self._torrent_session is not None:
-            self._torrent_session.stop()
-        session = TorrentSession(item.get("path"), TORRENT_DIR)
-        self._torrent_session = session
-        task = TorrentStartTask(token, session, self)
-        task.done.connect(self._on_torrent_ready)
-        task.failed.connect(self._on_torrent_failed)
-        self._torrent_task = task
-        self.statusBar().showMessage("Під'єднуюся до торенту…")
-        task.start()
-
-    def _ensure_webtorrent(self):
-        if webtorrent_installed():
-            return True
-        answer = QMessageBox.question(
-            self,
-            "Торенти",
-            "Для відтворення торентів потрібен рушій WebTorrent (Node.js).\n"
-            "Встановити його зараз? Потрібен інтернет.",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.Yes,
-        )
-        if answer != QMessageBox.Yes:
-            return False
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        self.statusBar().showMessage("Встановлюю WebTorrent…")
-        QApplication.processEvents()
-        ok, message = install_webtorrent()
-        QApplication.restoreOverrideCursor()
-        if not ok:
-            QMessageBox.warning(self, "Торенти", "Не вдалося встановити:\n%s" % message)
-            return False
-        self.statusBar().showMessage("WebTorrent встановлено")
-        return True
 
     def _on_resolve_done(self, token, urls):
         task = self._resolve_tasks.pop(token, None)
@@ -1059,26 +939,7 @@ class MainWindow(QMainWindow):
             task.deleteLater()
         self._fail_pending(token, message)
 
-    def _on_torrent_ready(self, token, url, name):
-        task = self._torrent_task
-        self._torrent_task = None
-        if task is not None:
-            task.deleteLater()
-        pending = self._pending_play
-        if not pending or pending.get("token") != token:
-            return
-        pending["path"] = url
-        if name and pending.get("item") is not None:
-            pending["item"]["torrent_name"] = name
-        self.statusBar().showMessage("Торент готовий до відтворення")
-        self._maybe_start_pending()
 
-    def _on_torrent_failed(self, token, message):
-        task = self._torrent_task
-        self._torrent_task = None
-        if task is not None:
-            task.deleteLater()
-        self._fail_pending(token, message)
 
     def _fail_pending(self, token, message):
         pending = self._pending_play
@@ -1137,6 +998,7 @@ class MainWindow(QMainWindow):
         engine.videoParamsChanged.connect(self._on_video_params)
         engine.trackListChanged.connect(self._on_track_list)
         engine.speedChanged.connect(self._on_speed)
+        engine.escapePressed.connect(lambda: self._set_video_fullscreen(False))
         if not engine.start():
             self.engine = None
             return False
@@ -1203,6 +1065,8 @@ class MainWindow(QMainWindow):
 
     def _on_file_loaded(self):
         self.engine_has_file = True
+        if self.engine is not None:
+            self.engine._request(["get_property", "duration"], lambda err, d: self._on_duration(d) if err == "success" and d else None)
         self.playing = True
         self._update_play_icon()
 
@@ -1382,33 +1246,64 @@ class MainWindow(QMainWindow):
         self._video_fullscreen = enabled
         if enabled:
             self._fs_hidden = []
-            for widget in (
-                self.header_widget,
-                self.modes_widget,
-                self.grid_card,
-                self.controls_bar,
-                self.statusBar(),
-                self.now_title,
-                self.now_sub,
-                self.chip_format,
-                self.chip_res,
-                self.chip_size,
-            ):
-                self._fs_hidden.append((widget, widget.isVisible()))
-                widget.setVisible(False)
+            for w in (self.header_widget, self.modes_widget, self.grid_card, self.statusBar(), self.now_title, self.now_sub, self.chip_format, self.chip_res, self.chip_size):
+                self._fs_hidden.append((w, w.isVisible()))
+                w.setVisible(False)
             self._root_layout.setContentsMargins(0, 0, 0, 0)
+            self._root_layout.setSpacing(0)
             self._body_layout.setSpacing(0)
             self.player_card.layout().setContentsMargins(0, 0, 0, 0)
             self.player_card.setStyleSheet("background: #000; border: none;")
+            self.controls_bar.setVisible(False)
             self.showFullScreen()
         else:
-            for widget, was_visible in getattr(self, "_fs_hidden", []):
-                widget.setVisible(was_visible)
+            self._fs_hide_timer.stop()
+            for w, vis in getattr(self, "_fs_hidden", []):
+                w.setVisible(vis)
+            self.controls_bar.setVisible(True)
             self._root_layout.setContentsMargins(16, 12, 16, 10)
+            self._root_layout.setSpacing(10)
             self._body_layout.setSpacing(12)
             self.player_card.layout().setContentsMargins(12, 12, 12, 12)
             self.player_card.setStyleSheet("")
             self.showNormal()
+    def _show_fs_controls(self):
+        if self._video_fullscreen:
+            if not self.controls_bar.isVisible():
+                self.controls_bar.setVisible(True)
+                self.controls_bar.raise_()
+            self._fs_hide_timer.start()
+
+    def _hide_fs_controls(self):
+        if not self._video_fullscreen or QApplication.activePopupWidget() is not None:
+            return
+        pos = self.mapFromGlobal(self.cursor().pos())
+        if self.controls_bar.isVisible() and self.controls_bar.geometry().contains(pos):
+            self._fs_hide_timer.start()
+            return
+        self.controls_bar.setVisible(False)
+
+    def eventFilter(self, obj, event):
+        if event.type() == event.KeyPress and event.key() == Qt.Key_Escape and self._video_fullscreen:
+            self._set_video_fullscreen(False)
+            return True
+        if event.type() == event.MouseMove and self._video_fullscreen:
+            gpos = event.globalPos() if hasattr(event, "globalPos") else self.cursor().pos()
+            lpos = self.mapFromGlobal(gpos)
+            if self.rect().contains(lpos) and (lpos.y() >= self.height() - 95 or (self.controls_bar.isVisible() and self.controls_bar.geometry().contains(lpos))):
+                self._show_fs_controls()
+        return super().eventFilter(obj, event)
+
+    def _poll_fs_input(self):
+        if not self._video_fullscreen:
+            return
+        lpos = self.mapFromGlobal(self.cursor().pos())
+        if self.rect().contains(lpos) and lpos.y() >= self.height() - 95:
+            self._show_fs_controls()
+        if os.name == "nt":
+            import ctypes
+            if ctypes.windll.user32.GetAsyncKeyState(0x1B) & 0x8000:
+                self._set_video_fullscreen(False)
 
     def _toggle_fullscreen(self):
         self._set_video_fullscreen(not self._video_fullscreen)
@@ -1453,9 +1348,6 @@ class MainWindow(QMainWindow):
         elif item in self.links:
             self.links.remove(item)
             self._save_links()
-        elif item in self.torrents:
-            self.torrents.remove(item)
-            self._save_torrents()
         if self.current_item is item:
             self.current_item = None
         self._rebuild_grid()
@@ -1484,12 +1376,6 @@ class MainWindow(QMainWindow):
             action.triggered.connect(lambda _c=False, k=key: self._set_accent(k))
 
         menu.addSeparator()
-        torrent = menu.addAction(
-            "Оновити/встановити WebTorrent"
-            if webtorrent_installed()
-            else "Встановити WebTorrent (торенти)"
-        )
-        torrent.triggered.connect(self._install_torrent_engine)
         about = menu.addAction("Про Herter Video")
         about.triggered.connect(self._about)
         menu.exec_(self.btn_settings.mapToGlobal(self.btn_settings.rect().bottomLeft()))
@@ -1504,16 +1390,6 @@ class MainWindow(QMainWindow):
         self.settings.sync()
         self._apply_theme()
 
-    def _install_torrent_engine(self):
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        self.statusBar().showMessage("Встановлюю WebTorrent…")
-        QApplication.processEvents()
-        ok, message = install_webtorrent()
-        QApplication.restoreOverrideCursor()
-        if ok:
-            QMessageBox.information(self, "Торенти", "WebTorrent готовий до роботи.")
-        else:
-            QMessageBox.warning(self, "Торенти", "Помилка встановлення:\n%s" % message)
 
     def _about(self):
         QMessageBox.information(
@@ -1521,7 +1397,7 @@ class MainWindow(QMainWindow):
             "Про Herter Video",
             "Herter Video 1.0.0\n\n"
             "Всеїдний відеопрогравач на рушії mpv: будь-які формати, "
-            "YouTube та сайти через yt-dlp, торенти через WebTorrent,\n"
+            "YouTube та сайти через yt-dlp,\n"
             "картки відео та анімація вставляння відеокасети.\n\n"
             "Herter OS",
         )
@@ -1538,10 +1414,7 @@ class MainWindow(QMainWindow):
         for url in event.mimeData().urls():
             if url.isLocalFile():
                 path = url.toLocalFile()
-                if path.lower().endswith(".torrent"):
-                    self._append_torrent(path, os.path.basename(path))
-                    handled = True
-                elif os.path.isdir(path):
+                if os.path.isdir(path):
                     self._start_scan(folder=path)
                     handled = True
                 elif catalog.is_video(path):
@@ -1555,18 +1428,13 @@ class MainWindow(QMainWindow):
         if not handled:
             text = event.mimeData().text().strip()
             if text:
-                if text.lower().endswith(".torrent") and os.path.isfile(text):
-                    self._append_torrent(text, os.path.basename(text))
-                elif catalog.is_magnet(text) or catalog.is_web_url(text):
+                if catalog.is_web_url(text):
                     self._add_link_text(text)
                 elif catalog.is_video(text) and os.path.isfile(text):
                     self._start_scan(files=[text])
         event.acceptProposedAction()
 
     def _add_link_text(self, url):
-        if catalog.is_magnet(url):
-            self._append_torrent(url, "Magnet-торент")
-            return
         if is_direct_video_url(url):
             self._append_links(
                 [
@@ -1653,8 +1521,6 @@ class MainWindow(QMainWindow):
                     task.wait(1500)
             except Exception:  # noqa: BLE001
                 pass
-        if self._torrent_session is not None:
-            self._torrent_session.stop()
         if self.engine is not None:
             try:
                 self.engine.shutdown()

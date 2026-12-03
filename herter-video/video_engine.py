@@ -15,6 +15,7 @@ import threading
 import time
 
 from PyQt5.QtCore import QObject, QTimer, pyqtSignal
+from catalog import find_ytdlp
 
 IS_WINDOWS = os.name == "nt"
 _CREATE_NO_WINDOW = 0x08000000 if IS_WINDOWS else 0
@@ -52,6 +53,7 @@ class VideoEngine(QObject):
     endFile = pyqtSignal(str)
     errorOccurred = pyqtSignal(str)
     fullscreenChanged = pyqtSignal(bool)
+    escapePressed = pyqtSignal()
     speedChanged = pyqtSignal(float)
 
     def __init__(self, window_id=None, parent=None):
@@ -88,8 +90,11 @@ class VideoEngine(QObject):
             "--osc=no",
             "--osd-level=1",
             "--msg-level=all=warn",
-            "--hwdec=auto-safe",
+            "--hwdec=auto-safe", "--ytdl=yes", "--ytdl-format=bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
         ]
+        ytdlp_bin = find_ytdlp()
+        if ytdlp_bin and os.path.exists(ytdlp_bin):
+            args.append("--script-opts=ytdl_hook-ytdl_path=" + ytdlp_bin)
         if self._window_id:
             args.append("--wid=%d" % int(self._window_id))
         else:
@@ -159,6 +164,7 @@ class VideoEngine(QObject):
             "speed",
         ):
             self._observe(name)
+        self._send({"command": ["keybind", "ESC", "script-message herter-escape"]})
         self._poll.start()
         return True
 
@@ -276,6 +282,8 @@ class VideoEngine(QObject):
             self.fileLoaded.emit()
         elif event == "end-file":
             self.endFile.emit(str(message.get("reason", "")))
+        elif event == "client-message" and message.get("args") == ["herter-escape"]:
+            self.escapePressed.emit()
         elif event == "shutdown":
             self._running = False
 
@@ -312,7 +320,7 @@ class VideoEngine(QObject):
         return bool(self._props.get("pause", False))
 
     def seek(self, seconds):
-        self._send({"command": ["seek", max(0.0, float(seconds)), "absolute+exact"]})
+        self._send({"command": ["seek", max(0.0, float(seconds)), "absolute"]})
 
     def seek_relative(self, delta):
         self._send({"command": ["seek", float(delta), "relative"]})

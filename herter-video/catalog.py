@@ -93,7 +93,7 @@ def find_ytdlp():
     env = os.environ.get("HERTER_YTDLP")
     if env and os.path.exists(env):
         return env
-    names = [_binary("yt-dlp"), _binary("youtube-dl")]
+    names = [_binary("yt-dlp")]
     bases = []
     meipass = getattr(sys, "_MEIPASS", None)
     if meipass:
@@ -276,6 +276,8 @@ def download_thumbnail(url, destination, timeout=20):
 
 
 def _pick_thumbnail(entry, video_id):
+    if video_id:
+        return f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg"
     thumbnails = entry.get("thumbnails")
     if isinstance(thumbnails, list) and thumbnails:
         best = None
@@ -295,13 +297,13 @@ def _pick_thumbnail(entry, video_id):
     return ""
 
 
-def _entry_to_item(entry, index, playlist_title):
+def _entry_to_item(entry, index, playlist_title, fallback_url=""):
     video_id = entry.get("id") or ""
     try:
         duration = float(entry.get("duration") or 0)
     except (TypeError, ValueError):
         duration = 0.0
-    webpage = entry.get("webpage_url") or entry.get("url") or ""
+    webpage = entry.get("webpage_url") or entry.get("original_url") or fallback_url or ""
     title = (entry.get("title") or "").strip() or "Відео"
     artist = (
         entry.get("uploader")
@@ -325,17 +327,31 @@ def _entry_to_item(entry, index, playlist_title):
     }
 
 
+def _cookie_args():
+    import os
+    home = os.path.expanduser("~")
+    if os.name == "nt":
+        if os.path.exists(os.path.join(os.environ.get("LOCALAPPDATA", ""), "Google", "Chrome")):
+            return ["--cookies-from-browser", "chrome"]
+        if os.path.exists(os.path.join(os.environ.get("APPDATA", ""), "Mozilla", "Firefox")):
+            return ["--cookies-from-browser", "firefox"]
+        return []
+    for b, d in (("chrome", ".config/google-chrome"), ("chromium", ".config/chromium"), ("brave", ".config/BraveSoftware"), ("firefox", ".mozilla/firefox")):
+        if os.path.exists(os.path.join(home, d)):
+            return ["--cookies-from-browser", b]
+    return []
+
 def fetch_links(url):
     """Отримує інформацію про відео/плейлист через yt-dlp."""
     process = subprocess.run(
         [
             find_ytdlp(),
-            "--no-warnings",
+            "--no-warnings", *_cookie_args(), "--extractor-args", "youtube:player_client=tv,web_safari",
             "--ignore-config",
             "--socket-timeout",
             "20",
-            "--flat-playlist",
-            "--dump-single-json",
+            *(["--flat-playlist"] if "/playlist" in url else ["--no-playlist"]),
+            "--ignore-no-formats-error", "--dump-single-json",
             url,
         ],
         capture_output=True,
@@ -346,7 +362,10 @@ def fetch_links(url):
     output = (process.stdout or "").strip()
     if not output:
         error = (process.stderr or "").strip().splitlines()
-        raise RuntimeError(error[-1] if error else "yt-dlp не повернув даних")
+        msg = error[-1] if error else "yt-dlp не повернув даних"
+        if "Sign in to confirm your age" in msg:
+            msg = "Це відео YouTube має вікове обмеження 18+ і недоступне без авторизації."
+        raise RuntimeError(msg)
     try:
         data = json.loads(output)
     except ValueError as exc:
@@ -363,23 +382,23 @@ def fetch_links(url):
         title = (entries[0].get("title") or "").strip()
     title = title or "Посилання"
     items = [
-        _entry_to_item(entry, index, title) for index, entry in enumerate(entries)
+        _entry_to_item(entry, index, title, url) for index, entry in enumerate(entries)
     ]
     return {"url": url, "title": title, "entries": items}
 
 
 def resolve_stream(url):
     """Повертає прямий URL відеопотоку (або кілька URL для mpv)."""
-    if is_direct_video_url(url):
+    if is_direct_video_url(url) or "://youtube.com" in url or "youtu.be/" in url:
         return [url]
     process = subprocess.run(
         [
             find_ytdlp(),
-            "--no-warnings",
+            "--no-warnings", *_cookie_args(), "--extractor-args", "youtube:player_client=tv,web_safari",
             "--ignore-config",
             "--no-playlist",
             "-f",
-            "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best",
+            "bv*[height<=1080]+ba/b[height<=1080]/best", "-S", "vcodec:h264,res:1080",
             "-g",
             url,
         ],

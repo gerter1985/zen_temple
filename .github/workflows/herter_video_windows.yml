@@ -34,40 +34,27 @@ jobs:
           python-version: "3.11"
 
       - name: Set up Node
-        uses: actions/setup-node@v4
         with:
-          node-version: "22"
 
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install --upgrade -r requirements.txt pyinstaller
 
-      - name: Prepare tools (mpv + yt-dlp + node)
+      - name: Prepare tools (mpv + yt-dlp)
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path tools | Out-Null
           choco install mpv -y --no-progress
-          $mpv = Get-ChildItem -Path "$env:ProgramData\chocolatey" -Recurse -Filter mpv.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          $mpv = Get-ChildItem -Path "$env:ProgramData\chocolatey" -Recurse -Filter mpv.exe -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notlike "*\chocolatey\bin\*" -and $_.Length -gt 5000000 } | Select-Object -First 1
           if (-not $mpv) { throw "mpv.exe not found after install" }
           Copy-Item (Join-Path $mpv.DirectoryName '*') tools -Recurse -Force
           Invoke-WebRequest -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "tools\yt-dlp.exe"
-          $v = node --version
-          $nodeUrl = "https://nodejs.org/dist/$v/node-$v-win-x64.zip"
-          Invoke-WebRequest -Uri $nodeUrl -OutFile "node.zip"
-          Expand-Archive "node.zip" -DestinationPath "node_tmp" -Force
-          $node = Get-ChildItem -Path "node_tmp" -Recurse -Filter "node.exe" | Select-Object -First 1
-          Copy-Item $node.FullName "tools\node.exe" -Force
           Get-ChildItem tools | Select-Object Name, Length
 
-      - name: Install WebTorrent
         shell: pwsh
         run: |
-          Push-Location torrent_engine
-          npm install --omit=dev --no-audit --no-fund
-          if ($LASTEXITCODE -ne 0) { Pop-Location; throw "npm install failed" }
-          Pop-Location
 
       - name: Build app with PyInstaller
         run: >
@@ -76,7 +63,6 @@ jobs:
           --icon "assets\icon.ico"
           --add-data "assets;assets"
           --add-data "tools;tools"
-          --add-data "torrent_engine;torrent_engine"
           --paths "."
           main.py
 

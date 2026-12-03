@@ -44,7 +44,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path tools | Out-Null
           choco install mpv -y --no-progress
-          $mpv = Get-ChildItem -Path "$env:ProgramData\chocolatey" -Recurse -Filter mpv.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          $mpv = Get-ChildItem -Path "$env:ProgramData\chocolatey" -Recurse -Filter mpv.exe -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notlike "*\chocolatey\bin\*" -and $_.Length -gt 5000000 } | Select-Object -First 1
           if (-not $mpv) { throw "mpv.exe not found after install" }
           Copy-Item (Join-Path $mpv.DirectoryName '*') tools -Recurse -Force
           Get-ChildItem tools | Select-Object Name, Length
