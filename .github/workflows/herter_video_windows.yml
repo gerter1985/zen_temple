@@ -14,6 +14,9 @@ on:
       - "herter-video/**"
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   windows:
     runs-on: windows-latest
