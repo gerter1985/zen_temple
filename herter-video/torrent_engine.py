@@ -92,8 +92,12 @@ class TorrentSession:
         if not os.path.exists(node) and shutil.which("node") is None:
             raise RuntimeError("Не знайдено Node.js. Встанови його з nodejs.org.")
         os.makedirs(self.download_dir, exist_ok=True)
+        source = self.source
+        if os.path.exists(source):
+            source = os.path.abspath(source)
         self.process = subprocess.Popen(
-            [node, SERVER_JS, self.source, self.download_dir],
+            [node, SERVER_JS, source, os.path.abspath(self.download_dir)],
+            cwd=ENGINE_DIR,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             stdin=subprocess.DEVNULL,

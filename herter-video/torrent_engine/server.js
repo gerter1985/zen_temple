@@ -27,6 +27,23 @@ const VIDEO_EXT = new Set([
   ".divx", ".xvid", ".rmvb", ".rm", ".asf",
 ]);
 
+const MIME_TYPES = {
+  ".mp4": "video/mp4",
+  ".m4v": "video/mp4",
+  ".webm": "video/webm",
+  ".mkv": "video/x-matroska",
+  ".avi": "video/x-msvideo",
+  ".mov": "video/quicktime",
+  ".wmv": "video/x-ms-wmv",
+  ".flv": "video/x-flv",
+  ".ts": "video/mp2t",
+  ".m2ts": "video/mp2t",
+  ".mts": "video/mp2t",
+  ".mpg": "video/mpeg",
+  ".mpeg": "video/mpeg",
+  ".ogv": "video/ogg",
+};
+
 const source = process.argv[2];
 const downloadDir = process.argv[3] || path.join(process.cwd(), ".torrent-data");
 if (!source) {
@@ -64,6 +81,10 @@ client.on("error", (err) => {
   process.exit(1);
 });
 
+client.on("warning", (err) => {
+  console.error("WARNING", err && err.message ? err.message : String(err));
+});
+
 client.add(torrentSource, { path: downloadDir }, (torrent) => {
   const file = pickFile(torrent);
   if (!file) {
@@ -71,11 +92,18 @@ client.add(torrentSource, { path: downloadDir }, (torrent) => {
     process.exit(1);
   }
 
+  const mime = MIME_TYPES[path.extname(file.name).toLowerCase()] || "application/octet-stream";
   const server = http.createServer((req, res) => {
     const total = file.length;
     const range = req.headers.range;
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Accept-Ranges", "bytes");
+    res.setHeader("Content-Type", mime);
+    res.setHeader(
+      "Content-Disposition",
+      "inline; filename*=UTF-8''" + encodeURIComponent(file.name)
+    );
+    let stream = null;
     if (range) {
       const match = /bytes=(\d*)-(\d*)/.exec(range);
       let start = match && match[1] ? parseInt(match[1], 10) : 0;
@@ -91,21 +119,34 @@ client.add(torrentSource, { path: downloadDir }, (torrent) => {
       res.statusCode = 206;
       res.setHeader("Content-Range", "bytes " + start + "-" + end + "/" + total);
       res.setHeader("Content-Length", end - start + 1);
-      res.setHeader("Content-Type", "video/mp4");
       if (req.method === "HEAD") {
         res.end();
         return;
       }
-      file.createReadStream({ start, end }).pipe(res);
+      stream = file.createReadStream({ start, end });
     } else {
       res.setHeader("Content-Length", total);
-      res.setHeader("Content-Type", "video/mp4");
       if (req.method === "HEAD") {
         res.end();
         return;
       }
-      file.createReadStream().pipe(res);
+      stream = file.createReadStream();
     }
+    stream.on("error", () => {
+      try {
+        res.destroy();
+      } catch (err) {
+        /* ignore */
+      }
+    });
+    req.on("close", () => {
+      try {
+        stream.destroy();
+      } catch (err) {
+        /* ignore */
+      }
+    });
+    stream.pipe(res);
   });
 
   server.listen(0, "127.0.0.1", () => {

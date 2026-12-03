@@ -294,10 +294,12 @@ class VideoEngine(QObject):
 
     # ------------------------------------------------------------- commands
     def play(self, path, extra=None):
-        command = ["loadfile", path, "replace"]
+        self._send({"command": ["loadfile", path, "replace"]})
         if extra:
-            command += ["-1", *extra]
-        self._send({"command": command})
+            tracks = [extra] if isinstance(extra, str) else list(extra)
+            for track in tracks:
+                if track:
+                    self._send({"command": ["audio-add", track]})
         self._send({"command": ["set_property", "pause", False]})
 
     def set_pause(self, paused):

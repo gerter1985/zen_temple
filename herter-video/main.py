@@ -243,15 +243,27 @@ class MainWindow(QMainWindow):
         root.setContentsMargins(16, 12, 16, 10)
         root.setSpacing(10)
 
-        root.addLayout(self._build_header())
-        root.addLayout(self._build_modes())
+        self.header_widget = QWidget()
+        self.header_widget.setLayout(self._build_header())
+        root.addWidget(self.header_widget)
+
+        self.modes_widget = QWidget()
+        self.modes_widget.setLayout(self._build_modes())
+        root.addWidget(self.modes_widget)
 
         body = QHBoxLayout()
         body.setSpacing(12)
-        body.addWidget(self._build_grid_card(), 5)
-        body.addWidget(self._build_player_card(), 6)
+        self._body_layout = body
+        self.grid_card = self._build_grid_card()
+        self.player_card = self._build_player_card()
+        body.addWidget(self.grid_card, 5)
+        body.addWidget(self.player_card, 6)
         root.addLayout(body, 1)
-        root.addWidget(self._build_controls())
+
+        self.controls_bar = self._build_controls()
+        root.addWidget(self.controls_bar)
+        self._root_layout = root
+        self._video_fullscreen = False
 
     def _build_header(self):
         header = QHBoxLayout()
@@ -1038,7 +1050,7 @@ class MainWindow(QMainWindow):
             return
         pending["path"] = urls[0]
         if len(urls) > 1:
-            pending["extra"] = ["--audio-file=%s" % urls[1]]
+            pending["extra"] = urls[1:]
         self._maybe_start_pending()
 
     def _on_resolve_failed(self, token, message):
@@ -1364,12 +1376,42 @@ class MainWindow(QMainWindow):
         if path and self.engine is not None:
             self.engine.add_subtitle(path)
 
-    def _toggle_fullscreen(self):
-        if self.isFullScreen():
-            self.showNormal()
-            self.mode_buttons["videos"].parentWidget().show()
-        else:
+    def _set_video_fullscreen(self, enabled):
+        if enabled == self._video_fullscreen:
+            return
+        self._video_fullscreen = enabled
+        if enabled:
+            self._fs_hidden = []
+            for widget in (
+                self.header_widget,
+                self.modes_widget,
+                self.grid_card,
+                self.controls_bar,
+                self.statusBar(),
+                self.now_title,
+                self.now_sub,
+                self.chip_format,
+                self.chip_res,
+                self.chip_size,
+            ):
+                self._fs_hidden.append((widget, widget.isVisible()))
+                widget.setVisible(False)
+            self._root_layout.setContentsMargins(0, 0, 0, 0)
+            self._body_layout.setSpacing(0)
+            self.player_card.layout().setContentsMargins(0, 0, 0, 0)
+            self.player_card.setStyleSheet("background: #000; border: none;")
             self.showFullScreen()
+        else:
+            for widget, was_visible in getattr(self, "_fs_hidden", []):
+                widget.setVisible(was_visible)
+            self._root_layout.setContentsMargins(16, 12, 16, 10)
+            self._body_layout.setSpacing(12)
+            self.player_card.layout().setContentsMargins(12, 12, 12, 12)
+            self.player_card.setStyleSheet("")
+            self.showNormal()
+
+    def _toggle_fullscreen(self):
+        self._set_video_fullscreen(not self._video_fullscreen)
 
     def _screenshot(self):
         if self.engine is None:
@@ -1582,8 +1624,8 @@ class MainWindow(QMainWindow):
         if key == Qt.Key_F:
             self._toggle_fullscreen()
             return
-        if key == Qt.Key_Escape and self.isFullScreen():
-            self.showNormal()
+        if key == Qt.Key_Escape and self._video_fullscreen:
+            self._set_video_fullscreen(False)
             return
         if key == Qt.Key_Delete and self.current_item is not None:
             self._remove_item(self.current_item)
