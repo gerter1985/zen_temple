@@ -329,17 +329,11 @@ def _entry_to_item(entry, index, playlist_title, fallback_url=""):
 
 def _cookie_args():
     import os
-    home = os.path.expanduser("~")
-    if os.name == "nt":
-        if os.path.exists(os.path.join(os.environ.get("LOCALAPPDATA", ""), "Google", "Chrome")):
-            return ["--cookies-from-browser", "chrome"]
-        if os.path.exists(os.path.join(os.environ.get("APPDATA", ""), "Mozilla", "Firefox")):
-            return ["--cookies-from-browser", "firefox"]
-        return []
-    for b, d in (("chrome", ".config/google-chrome"), ("chromium", ".config/chromium"), ("brave", ".config/BraveSoftware"), ("firefox", ".mozilla/firefox")):
-        if os.path.exists(os.path.join(home, d)):
-            return ["--cookies-from-browser", b]
-    return []
+    cfg = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "Herter Video") if os.name == "nt" else os.path.expanduser("~/.config/herter-video")
+    cfile = os.path.join(cfg, "cookies.txt")
+    if os.path.isfile(cfile):
+        return ["--cookies", cfile]
+    return ["--extractor-args", "youtube:player_client=tv_embedded,web"]
 
 def fetch_links(url):
     """Отримує інформацію про відео/плейлист через yt-dlp."""

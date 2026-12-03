@@ -1353,12 +1353,21 @@ class MainWindow(QMainWindow):
         self._rebuild_grid()
 
     # ------------------------------------------------------------ settings
+    def _import_cookies(self):
+        import shutil
+        src, _ = QFileDialog.getOpenFileName(self, "Обрати cookies.txt", os.path.expanduser("~"), "Cookies (*.txt);;Усі файли (*)", "", QFileDialog.DontUseNativeDialog)
+        if src:
+            shutil.copy2(src, os.path.join(CONFIG_DIR, "cookies.txt"))
+            QMessageBox.information(self, "YouTube", "Файл cookies.txt підключено! Тепер доступні відео 18+.")
+
     def _show_settings_menu(self):
         menu = QMenu(self)
         folder = menu.addAction("Обрати папку відеотеки…")
         folder.triggered.connect(self._add_folder)
         rescan = menu.addAction("Пересканувати відеотеку")
         rescan.triggered.connect(self._rescan)
+        ck = menu.addAction("Обрати cookies.txt для YouTube…")
+        ck.triggered.connect(self._import_cookies)
         menu.addSeparator()
 
         theme_menu = menu.addMenu("Тема")
