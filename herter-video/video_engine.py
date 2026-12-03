@@ -61,6 +61,7 @@ class VideoEngine(QObject):
         self._window_id = window_id
         self._proc = None
         self._sock = None
+        self._wsock = None
         self._reader = None
         self._running = False
         self._lock = threading.Lock()
@@ -90,7 +91,7 @@ class VideoEngine(QObject):
             "--osc=no",
             "--osd-level=1",
             "--msg-level=all=warn",
-            "--hwdec=auto-safe", "--ytdl=yes", "--ytdl-format=bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
+            *(["--vo=gpu,direct3d", "--hwdec=no"] if IS_WINDOWS else ["--hwdec=auto-safe"]), "--ytdl=yes", "--ytdl-format=bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
         ]
         ytdlp_bin = find_ytdlp()
         if ytdlp_bin and os.path.exists(ytdlp_bin):
@@ -120,7 +121,8 @@ class VideoEngine(QObject):
             sock = None
             while time.time() < deadline:
                 try:
-                    sock = open(self._sock_path, "r+b")
+                    sock = open(self._sock_path, "rb", buffering=0)
+                    wsock = open(self._sock_path, "wb", buffering=0)
                     break
                 except OSError:
                     if self._proc.poll() is not None:
@@ -148,6 +150,7 @@ class VideoEngine(QObject):
                 return False
 
         self._sock = sock
+        if IS_WINDOWS: self._wsock = wsock
         self._running = True
         self._reader = threading.Thread(target=self._read_loop, daemon=True)
         self._reader.start()

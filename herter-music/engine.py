@@ -85,6 +85,7 @@ class MpvEngine(QObject):
         self._extra_args = list(extra_args or [])
         self._proc = None
         self._sock = None
+        self._wsock = None
         self._reader = None
         self._log_handle = None
         self._connect_thread = None
@@ -177,6 +178,7 @@ class MpvEngine(QObject):
                     time.sleep(0.05)
                     continue
                 self._sock = sock
+                self._wsock = wsock
                 self._log("Підключено до IPC mpv.")
                 self.connected.emit()
                 return
@@ -218,12 +220,14 @@ class MpvEngine(QObject):
                 return
             if _wait_named_pipe(self._socket_path, 100):
                 try:
-                    sock = open(self._socket_path, "r+b")
+                    sock = open(self._socket_path, "rb", buffering=0)
+                    wsock = open(self._socket_path, "wb", buffering=0)
                 except OSError as exc:
                     last_error = exc
                     time.sleep(0.05)
                     continue
                 self._sock = sock
+                self._wsock = wsock
                 self._log("Підключено до IPC mpv.")
                 self.connected.emit()
                 return
@@ -260,7 +264,7 @@ class MpvEngine(QObject):
                 continue
             if data is None:
                 return
-            sock = self._sock
+            sock = self._wsock or self._sock
             if sock is None:
                 continue
             if not self._write_all(sock, data):
