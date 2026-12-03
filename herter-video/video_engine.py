@@ -15,7 +15,7 @@ import threading
 import time
 
 from PyQt5.QtCore import QObject, QTimer, pyqtSignal
-from catalog import find_ytdlp, _cookie_args
+from catalog import find_ytdlp
 
 IS_WINDOWS = os.name == "nt"
 _CREATE_NO_WINDOW = 0x08000000 if IS_WINDOWS else 0
@@ -93,10 +93,6 @@ class VideoEngine(QObject):
             "--hwdec=auto-safe", "--ytdl=yes", "--ytdl-format=bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
         ]
         ytdlp_bin = find_ytdlp()
-        ca = _cookie_args()
-        if len(ca) == 2:
-            opt = ca[0].lstrip("-") + "=" + ca[1].replace(",", "\\,")
-            args.append("--ytdl-raw-options=" + opt)
         if ytdlp_bin and os.path.exists(ytdlp_bin):
             args.append("--script-opts=ytdl_hook-ytdl_path=" + ytdlp_bin)
         if self._window_id:
