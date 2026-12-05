@@ -7,19 +7,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'yt_service.dart';
+import 'music_assets.dart';
 
 void main() async { WidgetsFlutterBinding.ensureInitialized(); try { Directory.current = File(Platform.resolvedExecutable).parent; MediaKit.ensureInitialized();  } catch (_) {} runApp(const TarotApp()); }
-class AppThemeData { final String name; final List<Color> bg; final Color panel, accent; const AppThemeData(this.name, this.bg, this.panel, this.accent); }
+class AppThemeData { final String name; final String photo; final Color panel, accent; const AppThemeData(this.name, this.photo, this.panel, this.accent); }
 const kThemes = [
-  AppThemeData('🌲 Смарагдовий ліс', [Color(0xFF0B1712), Color(0xFF13261E), Color(0xFF07100C)], Color(0xE613261E), Color(0xFFD4AF37)),
-  AppThemeData('🩸 Багряний вівтар', [Color(0xFF160A0C), Color(0xFF261115), Color(0xFF0E0507)], Color(0xE6261115), Color(0xFFE05A47)),
-  AppThemeData('🌊 Північний фйорд', [Color(0xFF0A111A), Color(0xFF121E2E), Color(0xFF060B12)], Color(0xE6121E2E), Color(0xFF5CE1E6)),
-  AppThemeData('🔮 Сутінковий аметист', [Color(0xFF120B1A), Color(0xFF1E132B), Color(0xFF0B0610)], Color(0xE61E132B), Color(0xFFB784F2)),
+  AppThemeData('🌌 Північне сяйво', 'assets/pictures/joshuaworoniecki-lights-5310589_1920.jpg', Color(0xB3121E2E), Color(0xFF5CE1E6)),
+  AppThemeData('👁 Містичне око', 'assets/pictures/thedigitalartist-illuminati-8731859_1920.jpg', Color(0xB31E132B), Color(0xFFB784F2)),
+  AppThemeData('🔮 Відьма', 'assets/pictures/rexandros-witch-8259351_1920.jpg', Color(0xB3261115), Color(0xFFE05A47)),
+  AppThemeData('🌫 Туманна брама', 'assets/pictures/ipicture-ai-generated-9099343_1920.jpg', Color(0xB313261E), Color(0xFFD4AF37)),
 ];
 class TarotApp extends StatefulWidget { const TarotApp({super.key}); @override State<TarotApp> createState() => _TarotAppState(); }
 class _TarotAppState extends State<TarotApp> {
   int tIdx = 0;
-  @override Widget build(BuildContext context) { final th = kThemes[tIdx]; return MaterialApp(debugShowCheckedModeBanner: false, theme: ThemeData.dark().copyWith(colorScheme: ColorScheme.dark(primary: th.accent)), home: MainShell(th: th, tIdx: tIdx, onT: (i) => setState(() => tIdx = i))); }
+  @override Widget build(BuildContext context) { final th = kThemes[tIdx]; return MaterialApp(title: 'Руни Простір • Школа Майстра', debugShowCheckedModeBanner: false, theme: ThemeData.dark().copyWith(colorScheme: ColorScheme.dark(primary: th.accent)), home: MainShell(th: th, tIdx: tIdx, onT: (i) => setState(() => tIdx = i))); }
 }
 class MainShell extends StatefulWidget { final AppThemeData th; final int tIdx; final ValueChanged<int> onT; const MainShell({super.key, required this.th, required this.tIdx, required this.onT}); @override State<MainShell> createState() => _MainShellState(); }
 class _MainShellState extends State<MainShell> {
@@ -35,18 +36,15 @@ class _MainShellState extends State<MainShell> {
   double speed = 28;
   List<dynamic> authorSpreads = [], lessons = [], spreads = [], authors = [], meds = [];
   List<YtVideo> videos = [];
-  List<Map<String, String>> tracks = [
-    {'name': '1. Медитація • Потік 1', 'src': 'asset:///assets/music/1.mp3'},
-    {'name': '2. Медитація • Потік 2', 'src': 'asset:///assets/music/2.mp3'},
-    {'name': '3. Медитація • Потік 3', 'src': 'asset:///assets/music/3.mp3'},
-  ];
+  List<Map<String, String>> tracks = List.generate(kMusicPaths.length, (i) => {'name': '${i + 1}. ${kMusicNames[i]}', 'src': 'asset:///${kMusicPaths[i]}'});
   final ansCtrl = TextEditingController(), ytVidCtrl = TextEditingController(), ytMedCtrl = TextEditingController(), spNameCtrl = TextEditingController();
   final spPosCtrls = [TextEditingController(), TextEditingController(), TextEditingController()];
   List<Map<String, String>> customSp = [];
   @override void initState() {
     super.initState();
-    rootBundle.loadString('assets/data/tarot.json').then((raw) { final j = jsonDecode(raw); setState(() { lessons = j['CARD_LESSONS'] ?? []; spreads = j['SPREAD_LESSONS'] ?? []; authorSpreads = j['AUTHOR_SPREADS'] ?? []; authors = j['AUTHOR_LESSONS'] ?? []; meds = j['MEDITATION_CARDS'] ?? []; for (final id in ['HLCXUD9zMlA','QnSGLmn3udI','_Nqlg_hZdVc','PLtx2tqJ6K3MC49y2Se5AVW_C8tFlXLbyH']) { YtService.resolveAudio(id); } }); });
+    rootBundle.loadString('assets/data/tarot.json').then((raw) { final j = jsonDecode(raw); setState(() { lessons = j['CARD_LESSONS'] ?? []; spreads = j['SPREAD_LESSONS'] ?? []; authorSpreads = j['AUTHOR_SPREADS'] ?? []; authors = j['AUTHOR_LESSONS'] ?? []; meds = j['MEDITATION_CARDS'] ?? []; }); });
     medPlayer.stream.completed.listen((d) { if (d && activeTrack >= 0) _playTrack((activeTrack + 1) % tracks.length); });
+    bgPlayer.stream.completed.listen((d) { if (d && bgOn && mounted) _nextBg(); });
     scrollTimer = Timer.periodic(const Duration(milliseconds: 50), (_) { if (tab == 4 && scrollCtrl.hasClients && scrollCtrl.position.maxScrollExtent > 0) { final n = scrollCtrl.offset + speed / 25; scrollCtrl.jumpTo(n >= scrollCtrl.position.maxScrollExtent ? 0 : n); } });
   }
   Future<void> _speakMaster(String txt, {String mode = 'teach'}) async {
@@ -69,9 +67,9 @@ class _MainShellState extends State<MainShell> {
       setState(() => ansCtrl.text = txt.isNotEmpty ? txt : 'Не вдалося розпізнати — спробуй ще раз');
     }
   }
-  int bgIdx = 0; List<String> bgList = ['HLCXUD9zMlA', 'QnSGLmn3udI', '_Nqlg_hZdVc'];
-  Future<void> _nextBg() async { if (bgList.isEmpty) return; final id = bgList[bgIdx % bgList.length]; bgIdx++; final u = await YtService.resolveAudio(id); if (u.isNotEmpty) { await bgPlayer.setVolume(30); await bgPlayer.open(Media(u)); if (mounted) setState(() => bgOn = true); } }
-  Future<void> _toggleBg() async { if (bgOn) { await bgPlayer.pause(); setState(() => bgOn = false); } else { await bgPlayer.setPlaylistMode(PlaylistMode.loop); await bgPlayer.setVolume(35); await _nextBg(); } }
+  int bgIdx = 0, medMusicIdx = 0;
+  Future<void> _nextBg() async { if (tracks.isEmpty) return; final t = tracks[bgIdx % tracks.length]; bgIdx++; await bgPlayer.setPlaylistMode(PlaylistMode.none); await bgPlayer.setVolume(100); await bgPlayer.open(Media(t['src']!)); if (mounted) setState(() => bgOn = true); }
+  Future<void> _toggleBg() async { if (bgOn) { await bgPlayer.pause(); setState(() => bgOn = false); } else { await bgPlayer.setPlaylistMode(PlaylistMode.none); await bgPlayer.setVolume(100); await _nextBg(); } }
   Future<void> _playTrack(int i) async { if (bgOn) { await bgPlayer.pause(); bgOn = false; } if (activeTrack == i) { await medPlayer.pause(); setState(() => activeTrack = -1); return; } setState(() { activeTrack = i; loadingYt = true; }); try { var s = tracks[i]['src']!; if (s.startsWith('yt:')) s = await YtService.resolveAudio(s.substring(3)); await medPlayer.open(Media(s)); } catch (_) {} if (mounted) setState(() => loadingYt = false); }
   @override void dispose() { scrollTimer?.cancel(); bgPlayer.dispose(); medPlayer.dispose(); voicePlayer.dispose(); super.dispose(); }
   List<Map<String, dynamic>> _spCases(Map<String, dynamic> sp) {
@@ -94,15 +92,19 @@ class _MainShellState extends State<MainShell> {
   Widget _pill(AppThemeData th, String txt, bool act, VoidCallback tap, {double h = 14, double v = 8, double fs = 18}) => InkWell(onTap: tap, borderRadius: BorderRadius.circular(12), child: Container(padding: EdgeInsets.symmetric(horizontal: h, vertical: v), decoration: BoxDecoration(color: act ? th.accent : Colors.black45, borderRadius: BorderRadius.circular(12), border: Border.all(color: act ? th.accent : th.accent.withOpacity(0.25))), child: Text(txt, style: TextStyle(fontSize: fs, fontWeight: FontWeight.bold, color: act ? Colors.black : Colors.white))));
   @override Widget build(BuildContext context) {
     final th = widget.th;
-    const tabs = ['1. Вивчення карт', '2. Практика розкладів', '3. Відеотека (YouTube)', '4. Авторські техніки', '5. Медитації на Руни'];
-    return Scaffold(body: Container(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: th.bg)), child: Column(children: [
+    const tabs = ['1. Вивчення рун', '2. Практика розкладів', '3. Відеотека (YouTube)', '4. Авторські техніки', '5. Медитації на Руни'];
+    return Scaffold(backgroundColor: Colors.black, body: Stack(children: [
+      Positioned.fill(child: Image.asset(th.photo, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Container(color: Colors.black))),
+      Positioned.fill(child: Container(color: Colors.black.withOpacity(0.35))),
+      Column(children: [
       Container(padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14), color: th.panel, child: Wrap(spacing: 12, runSpacing: 8, alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.auto_awesome, color: th.accent, size: 24), const SizedBox(width: 10), const Text('ТАРО ПРОСТІР • ШКОЛА МАЙСТРА', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold))]),
+        Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.auto_awesome, color: th.accent, size: 24), const SizedBox(width: 10), const Text('РУНИ ПРОСТІР • ШКОЛА МАЙСТРА', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold))]),
         Wrap(spacing: 8, children: [_pill(th, bgOn ? '🔊 Фон: Увімкнено' : '🔇 Фон: Вимкнено', bgOn, _toggleBg), ...List.generate(kThemes.length, (i) => _pill(th, kThemes[i].name, widget.tIdx == i, () => widget.onT(i))), _pill(th, "❐", false, () => () { if (Platform.isLinux) Process.run("wmctrl", ["-r", ":ACTIVE:", "-b", "toggle,fullscreen"]); SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky); }(), h: 12), _pill(th, "✕", false, () => exit(0), h: 12)]),
       ])),
-      Container(width: double.infinity, padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10), color: Colors.black38, child: Wrap(spacing: 10, runSpacing: 8, children: List.generate(tabs.length, (i) => _pill(th, tabs[i], tab == i, () => setState(() => tab = i), h: 18, v: 10, fs: 19)))),
+      Container(width: double.infinity, padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10), color: Colors.black.withOpacity(0.35), child: Wrap(spacing: 10, runSpacing: 8, children: List.generate(tabs.length, (i) => _pill(th, tabs[i], tab == i, () => setState(() => tab = i), h: 18, v: 10, fs: 19)))),
       Expanded(child: Padding(padding: const EdgeInsets.all(20), child: _body(th))),
-    ])));
+      ]),
+    ]));
   }
   Widget _slot(AppThemeData th, List<Map<String, dynamic>> drawn, List<String> pos, List<String> hints, int i, {bool cross = false}) {
     final d = drawn.elementAt(i);
@@ -145,9 +147,9 @@ class _MainShellState extends State<MainShell> {
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.asset(img, width: 255)),
             const SizedBox(width: 20),
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(c['title'], style: const TextStyle(fontSize: 34, fontWeight: FontWeight.bold)), const SizedBox(height: 12), _box(th, 'ЩО НАМАЛЬОВАНО НА КАРТІ', c['symbols']), const SizedBox(height: 10), _box(th, 'КЛЮЧОВИЙ СЕНС АРКАНА', c['simple'])])),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(c['title'], style: const TextStyle(fontSize: 34, fontWeight: FontWeight.bold)), const SizedBox(height: 12), _box(th, 'ЩО НАМАЛЬОВАНО НА РУНІ', c['symbols']), const SizedBox(height: 10), _box(th, 'КЛЮЧОВИЙ СЕНС РУНИ', c['simple'])])),
           ]),
-          const SizedBox(height: 14), _box(th, 'КОХАННЯ ТА СТОСУНКИ', c['love']), const SizedBox(height: 10), _box(th, 'РОБОТА, БІЗНЕС ТА ГРОШІ', c['work']), const SizedBox(height: 10), _box(th, 'ГОЛОВНА ПОРАДА КАРТИ', c['advice']), const SizedBox(height: 10), _box(th, 'РОЗГОРНУТА ВІДПОВІДЬ', c['deep'] ?? c['simple']), const SizedBox(height: 16),
+          const SizedBox(height: 14), _box(th, 'КОХАННЯ ТА СТОСУНКИ', c['love']), const SizedBox(height: 10), _box(th, 'РОБОТА, БІЗНЕС ТА ГРОШІ', c['work']), const SizedBox(height: 10), _box(th, 'ГОЛОВНА ПОРАДА РУНИ', c['advice']), const SizedBox(height: 10), _box(th, 'РОЗГОРНУТА ВІДПОВІДЬ', c['deep'] ?? c['simple']), const SizedBox(height: 16),
           Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: Colors.black38, borderRadius: BorderRadius.circular(12)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('ТРЕНАЖЕР (${(qIdx % qs.length) + 1}/${qs.length}): ${q['s']}', style: const TextStyle(fontSize: 21)), const SizedBox(height: 10),
             TextField(controller: ansCtrl, maxLines: 2, decoration: const InputDecoration(hintText: 'Твоя відповідь...', filled: true, fillColor: Colors.black45)), const SizedBox(height: 10),
@@ -174,8 +176,8 @@ class _MainShellState extends State<MainShell> {
         ]),
         const SizedBox(height: 8), _box(th, 'СИТУАЦІЯ КЛІЄНТА', curC['q']), const SizedBox(height: 14),
         Wrap(spacing: 10, children: [
-          _pill(th, laid ? '🔄 Перетасувати (Нові 3 карти з 78)' : '🃏 Викласти карти клієнту', true, () { if (!laid) { setState(() => laid = true); return; } final pool = [...lessons]..shuffle(); setState(() { rndDrawn = pool.take(3).map((x) => {'name': x['title'].toString().replaceFirst(RegExp(r'^Урок \d+\.\s*'), ''), 'img': x['img'], 'meaning': x['simple']}).toList(); showSpAns = false; ansCtrl.clear(); }); }),
-          if (rndDrawn.isNotEmpty) _pill(th, '↩ Повернути карти запиту', false, () => setState(() { rndDrawn = []; showSpAns = false; })),
+          _pill(th, laid ? '🔄 Перетасувати (Нові 3 руни з 24)' : '🃏 Викласти руни клієнту', true, () { if (!laid) { setState(() => laid = true); return; } final pool = [...lessons]..shuffle(); setState(() { rndDrawn = pool.take(3).map((x) => {'name': x['title'].toString().replaceFirst(RegExp(r'^Урок \d+\.\s*'), ''), 'img': x['img'], 'meaning': x['simple']}).toList(); showSpAns = false; ansCtrl.clear(); }); }),
+          if (rndDrawn.isNotEmpty) _pill(th, '↩ Повернути руни запиту', false, () => setState(() { rndDrawn = []; showSpAns = false; })),
         ]),
         if (laid) ...[
           const SizedBox(height: 16),
@@ -193,15 +195,15 @@ class _MainShellState extends State<MainShell> {
       ])));
     }
     if (tab == 2) {
-      const presets = ['Навчання Таро Райдера Вейта українською', 'Старші Руни Таро значення', 'Молодші Руни Таро навчання', 'Як читати розклади Таро'];
+      const presets = ['Навчання рунам і все про руни', 'Значення рун Старшого Футарка', 'Руни ворожіння навчання', 'Як читати руни'];
       final shown = onlyFav ? favVideos : videos;
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
-          Expanded(child: TextField(controller: ytVidCtrl, style: const TextStyle(fontSize: 16), decoration: InputDecoration(hintText: 'Посилання на відео, @канал YouTube або тема...', filled: true, fillColor: th.panel, border: const OutlineInputBorder()))),
+          Expanded(child: TextField(controller: ytVidCtrl, style: const TextStyle(fontSize: 16), decoration: InputDecoration(hintText: 'Навчання рунам і все про руни — посилання, @канал або тема...', filled: true, fillColor: th.panel, border: const OutlineInputBorder()))),
           const SizedBox(width: 8),
           _pill(th, 'Вставити', false, () async { final d = await Clipboard.getData('text/plain'); if (d?.text != null) ytVidCtrl.text = d!.text!; }),
           const SizedBox(width: 8),
-          _pill(th, loadingYt ? 'Завантаження...' : '+ Знайти / Оновити', true, () async { final q = ytVidCtrl.text.trim().isEmpty ? presets.first : ytVidCtrl.text.trim(); setState(() { loadingYt = true; onlyFav = false; }); final l = await YtService.fetchChannelOrVideo(q, exclude: videos.map((e) => e.id).toSet()); setState(() { videos = [...l, ...videos]; loadingYt = false; ytVidCtrl.clear(); }); }),
+          _pill(th, loadingYt ? 'Завантаження...' : '🔎 Навчання рунам і все про руни', true, () async { final q = ytVidCtrl.text.trim().isEmpty ? presets.first : ytVidCtrl.text.trim(); setState(() { loadingYt = true; onlyFav = false; }); final l = await YtService.fetchChannelOrVideo(q, exclude: videos.map((e) => e.id).toSet()); setState(() { videos = [...l, ...videos]; loadingYt = false; ytVidCtrl.clear(); }); }),
         ]),
         const SizedBox(height: 10),
         Wrap(spacing: 8, runSpacing: 6, children: [
@@ -210,7 +212,7 @@ class _MainShellState extends State<MainShell> {
           ...presets.map((q) => _pill(th, '🔄 $q', false, () async { setState(() { loadingYt = true; onlyFav = false; }); final l = await YtService.fetchChannelOrVideo(q, exclude: videos.map((e) => e.id).toSet()); setState(() { videos = [...l, ...videos]; loadingYt = false; }); }, h: 12, v: 6, fs: 13)),
         ]),
         const SizedBox(height: 12),
-        if (shown.isEmpty) Expanded(child: Center(child: Text(onlyFav ? 'Натисни «☆ Зберегти» на відео, щоб додати його в закладки' : 'Натисни будь-яку тему зверху або встав @канал YouTube', style: const TextStyle(fontSize: 18, color: Colors.white70))))
+        if (shown.isEmpty) Expanded(child: Center(child: Text(onlyFav ? 'Натисни «☆ Зберегти» на відео, щоб додати його в закладки' : 'Натисни тему «Навчання рунам і все про руни» зверху або встав @канал YouTube', style: const TextStyle(fontSize: 18, color: Colors.white70))))
         else Expanded(child: GridView.builder(gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 310, childAspectRatio: 0.98, crossAxisSpacing: 14, mainAxisSpacing: 14), itemCount: shown.length, itemBuilder: (_, i) {
           final v = shown.elementAt(i);
           final isFav = favVideos.any((f) => f.id == v.id);
@@ -249,7 +251,7 @@ class _MainShellState extends State<MainShell> {
               Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(a['title'], maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: th.accent)),
                 const SizedBox(height: 4),
-                Text('${a['sub']} • $cnt карт', style: const TextStyle(fontSize: 13.5, color: Colors.white70)),
+                Text('${a['sub']} • $cnt рун', style: const TextStyle(fontSize: 13.5, color: Colors.white70)),
                 const SizedBox(height: 6),
                 Text(a['author'] ?? 'Автор: Євген Гертер', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: th.accent.withOpacity(0.9))),
               ])),
@@ -269,7 +271,7 @@ class _MainShellState extends State<MainShell> {
           _pill(th, '← Усі 10 авторських розкладів', true, () => setState(() => authIdx = -1)),
           Text(sp['author'] ?? 'Автор: Євген Гертер', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: th.accent)),
         ]),
-        const SizedBox(height: 14), Text('${sp['title']} (${pos.length} карт)', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold)), const SizedBox(height: 10),
+        const SizedBox(height: 14), Text('${sp['title']} (${pos.length} рун)', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold)), const SizedBox(height: 10),
                 _box(th, 'ПРО РОЗКЛАД: ПЕРЕДІСТОРІЯ, КОЛИ ЗАСТОСОВУВАТИ ТА ПРАВИЛА ЧИТАННЯ', sp['guide'] ?? sp['desc']), const SizedBox(height: 12),
         Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
           Text('ЗАПИТИ КЛІЄНТІВ (${(authCaseIdx % cases.length) + 1}/${cases.length}):', style: TextStyle(color: th.accent, fontWeight: FontWeight.bold, fontSize: 16)),
@@ -277,8 +279,8 @@ class _MainShellState extends State<MainShell> {
         ]),
         const SizedBox(height: 8), _box(th, 'СИТУАЦІЯ КЛІЄНТА', curC['q']), const SizedBox(height: 14),
         Wrap(spacing: 10, children: [
-          _pill(th, authLaid ? '🔄 Перетасувати (Нові ${pos.length} карт із 78)' : '🃏 Викласти ${pos.length} карт на стіл', true, () { if (!authLaid) { setState(() => authLaid = true); return; } final pool = [...lessons]..shuffle(); setState(() { authRndDrawn = pool.take(pos.length).map((x) => {'name': x['title'].toString().replaceFirst(RegExp(r'^Урок \d+\.\s*'), ''), 'img': x['img'], 'meaning': x['simple']}).toList(); showAuthAns = false; ansCtrl.clear(); }); }),
-          if (authRndDrawn.isNotEmpty) _pill(th, '↩ Повернути карти запиту', false, () => setState(() { authRndDrawn = []; showAuthAns = false; })),
+          _pill(th, authLaid ? '🔄 Перетасувати (Нові ${pos.length} рун із 24)' : '🃏 Викласти ${pos.length} рун на стіл', true, () { if (!authLaid) { setState(() => authLaid = true); return; } final pool = [...lessons]..shuffle(); setState(() { authRndDrawn = pool.take(pos.length).map((x) => {'name': x['title'].toString().replaceFirst(RegExp(r'^Урок \d+\.\s*'), ''), 'img': x['img'], 'meaning': x['simple']}).toList(); showAuthAns = false; ansCtrl.clear(); }); }),
+          if (authRndDrawn.isNotEmpty) _pill(th, '↩ Повернути руни запиту', false, () => setState(() { authRndDrawn = []; showAuthAns = false; })),
         ]),
         if (authLaid) ...[
           const SizedBox(height: 16), _tableLayout(th, drawn, pos, hints), const SizedBox(height: 14),
@@ -299,7 +301,7 @@ class _MainShellState extends State<MainShell> {
       return Row(children: [
         SizedBox(width: 280, child: ListView.builder(itemCount: meds.length, itemBuilder: (_, i) => ListTile(selected: medIdx == i, title: Text(meds.elementAt(i)['name'], style: TextStyle(color: medIdx == i ? th.accent : Colors.white, fontSize: 17)), onTap: () => setState(() { medIdx = i; if (scrollCtrl.hasClients) scrollCtrl.jumpTo(0); })))),
         Expanded(child: Container(padding: const EdgeInsets.all(20), decoration: BoxDecoration(color: th.panel, borderRadius: BorderRadius.circular(16)), child: Column(children: [
-          Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(m['name'], style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: th.accent)), Row(children: [const Text('Швидкість: '), Slider(value: speed, min: 10, max: 80, activeColor: th.accent, onChanged: (v) => setState(() => speed = v)), Wrap(spacing: 6, children: [['🥁 1','HLCXUD9zMlA'],['🔥 2','QnSGLmn3udI'],['❄️ 3','_Nqlg_hZdVc'],['🌌 4','PLtx2tqJ6K3MC49y2Se5AVW_C8tFlXLbyH']].map((x) => _pill(th, x[0], false, () async { if (bgOn) { await bgPlayer.pause(); setState(() => bgOn = false); } final u = await YtService.resolveAudio(x[1]); if (u.isNotEmpty) { await medPlayer.setPlaylistMode(PlaylistMode.loop); await medPlayer.setVolume(45); await medPlayer.open(Media(u)); } }, h: 8, v: 5, fs: 12)).toList()), _pill(th, '⏹', false, () => medPlayer.stop(), h: 8, v: 5, fs: 12), const SizedBox(width: 8), _pill(th, voiceMedOn ? "⏹ Зупинити голос" : "🎙 Голос медитації", voiceMedOn, () => _speakMaster(m["scrollText"], mode: "med"), h: 12, v: 7, fs: 13)])]),
+          Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(m['name'], style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: th.accent)), Row(children: [const Text('Швидкість: '), Slider(value: speed, min: 10, max: 80, activeColor: th.accent, onChanged: (v) => setState(() => speed = v)), Wrap(spacing: 6, children: [_pill(th, '▶ Музика', false, () async { if (bgOn) { await bgPlayer.pause(); setState(() => bgOn = false); } if (tracks.isNotEmpty) { final t = tracks[medMusicIdx % tracks.length]; await medPlayer.setPlaylistMode(PlaylistMode.loop); await medPlayer.setVolume(85); await medPlayer.open(Media(t['src']!)); setState(() => activeTrack = medMusicIdx % tracks.length); } }, h: 8, v: 5, fs: 12), _pill(th, '🎵 Далі', false, () async { if (tracks.isNotEmpty) { medMusicIdx = (medMusicIdx + 1) % tracks.length; final t = tracks[medMusicIdx]; await medPlayer.setPlaylistMode(PlaylistMode.loop); await medPlayer.setVolume(85); await medPlayer.open(Media(t['src']!)); setState(() => activeTrack = medMusicIdx); } }, h: 8, v: 5, fs: 12), _pill(th, '⏹', false, () => medPlayer.stop(), h: 8, v: 5, fs: 12)]), const SizedBox(width: 8), _pill(th, voiceMedOn ? "⏹ Зупинити голос" : "🎙 Голос медитації", voiceMedOn, () => _speakMaster(m["scrollText"], mode: "med"), h: 12, v: 7, fs: 13)])]),
           Expanded(child: Row(children: [ClipRRect(borderRadius: BorderRadius.circular(14), child: Image.asset('assets/cards/${m['img'].toString().split('/').last}', height: 360)), const SizedBox(width: 24), Expanded(child: SingleChildScrollView(controller: scrollCtrl, child: Padding(padding: const EdgeInsets.symmetric(vertical: 140), child: Text(m['scrollText'], style: const TextStyle(fontSize: 24, height: 1.7)))))])),
         ]))),
       ]);

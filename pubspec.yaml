@@ -1,7 +1,7 @@
 name: runes_flutter
-description: Таро Простір • Школа Майстра
+description: Руни Простір • Школа Майстра
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.1.0+2
 environment:
   sdk: '>=3.2.0 <4.0.0'
 dependencies:
@@ -18,3 +18,5 @@ flutter:
     - assets/cards/
     - assets/covers/
     - assets/data/tarot.json
+    - assets/pictures/
+    - assets/music/
